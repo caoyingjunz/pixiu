@@ -42,6 +42,27 @@ type token struct {
 	spaceBefore bool
 }
 
+// writeKeywords 写操作关键字集合（小写）；用于识别被 WITH/EXPLAIN 等外壳包裹的真实写语句。
+var writeKeywords = map[string]struct{}{
+	"insert": {}, "update": {}, "delete": {}, "replace": {}, "merge": {},
+	"create": {}, "alter": {}, "drop": {}, "truncate": {}, "rename": {},
+	"grant": {}, "revoke": {}, "call": {}, "load": {}, "lock": {}, "unlock": {},
+}
+
+// ContainsWriteKeyword 判断语句在引号/注释之外是否出现写操作关键字。
+// 被引号包裹的 token lower 为空，不会匹配，避免把列名/字符串里的 "delete" 误判。
+func ContainsWriteKeyword(statement string) bool {
+	for _, t := range scan(statement) {
+		if t.lower == "" {
+			continue
+		}
+		if _, ok := writeKeywords[t.lower]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // Summary 基于控制器已拆分的语句生成有长度上限的脱敏摘要。
 func Summary(statements ...string) string {
 	parts := make([]string, 0, len(statements))

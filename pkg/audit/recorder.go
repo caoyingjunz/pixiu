@@ -20,6 +20,7 @@ import (
 	"context"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"k8s.io/klog/v2"
 
@@ -31,6 +32,22 @@ const (
 	defaultQueueSize = 2048
 	defaultWorkers   = 2
 	writeTimeout     = 3 * time.Second
+)
+
+// audits 表各字符串列的宽度（与 pkg/db/model/audit.go 的 gorm 定义保持一致）。
+const (
+	auditRequestIDMax         = 32
+	auditIPMax                = 128
+	auditActionMax            = 255
+	auditOperatorMax          = 255
+	auditPathMax              = 255
+	auditResourceTypeMax      = 128
+	auditClusterMax           = 255
+	auditResourceNameMax      = 255
+	auditResourceNamespaceMax = 255
+	auditOperationMax         = 32
+	auditResourceKindMax      = 64
+	auditDetailMax            = 512
 )
 
 // Recorder 异步写入审计记录，避免审计落库拖慢请求。
@@ -116,8 +133,35 @@ func Write(ctx context.Context, factory db.ShareDaoFactory, record *model.Audit)
 	if record.Action != model.AuditActionSystem {
 		enrich(ctx, factory, record)
 	}
+	// 统一按列宽截断，避免任一字段超长导致 MySQL 严格模式下整条审计写入失败被静默丢弃。
+	truncateRecord(record)
 	_, err := factory.Audit().Create(ctx, record)
 	return err
+}
+
+// truncateRecord 将各字符串字段截断到 audits 表列宽以内。
+// 系统审计（cluster_audit）已自行截断，这里重复截断幂等无副作用。
+func truncateRecord(record *model.Audit) {
+	record.RequestId = truncateRunes(record.RequestId, auditRequestIDMax)
+	record.Ip = truncateRunes(record.Ip, auditIPMax)
+	record.Action = truncateRunes(record.Action, auditActionMax)
+	record.Operator = truncateRunes(record.Operator, auditOperatorMax)
+	record.Path = truncateRunes(record.Path, auditPathMax)
+	record.ObjectType = model.ObjectType(truncateRunes(string(record.ObjectType), auditResourceTypeMax))
+	record.Cluster = truncateRunes(record.Cluster, auditClusterMax)
+	record.ResourceName = truncateRunes(record.ResourceName, auditResourceNameMax)
+	record.ResourceNamespace = truncateRunes(record.ResourceNamespace, auditResourceNamespaceMax)
+	record.Operation = truncateRunes(record.Operation, auditOperationMax)
+	record.ResourceKind = truncateRunes(record.ResourceKind, auditResourceKindMax)
+	record.Detail = truncateRunes(record.Detail, auditDetailMax)
+}
+
+// truncateRunes 按 rune 数量截断字符串，避免按字节截断切坏多字节字符（如中文）。
+func truncateRunes(s string, max int) string {
+	if max <= 0 || s == "" || utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	return string([]rune(s)[:max])
 }
 
 func enrich(ctx context.Context, factory db.ShareDaoFactory, record *model.Audit) {

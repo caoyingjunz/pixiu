@@ -44,24 +44,37 @@ func (m *migrator) AutoMigrate() error {
 
 func (m *migrator) ensureAuditIndexes(db *gorm.DB) error {
 	audit := &model.Audit{}
-	mig := db.Migrator()
-	if !mig.HasTable(audit) {
+	if !db.Migrator().HasTable(audit) {
 		return nil
 	}
-	if !mig.HasIndex(audit, "idx_audits_gmt_create") {
-		if err := db.Exec("CREATE INDEX idx_audits_gmt_create ON audits (gmt_create)").Error; err != nil {
-			return err
-		}
+	if err := m.ensureIndex(db, audit, "idx_audits_gmt_create",
+		"CREATE INDEX idx_audits_gmt_create ON audits (gmt_create)"); err != nil {
+		return err
 	}
-	if !mig.HasIndex(audit, "idx_audits_resource_type_created") {
-		if err := db.Exec("CREATE INDEX idx_audits_resource_type_created ON audits (resource_type, gmt_create)").Error; err != nil {
-			return err
-		}
+	if err := m.ensureIndex(db, audit, "idx_audits_resource_type_created",
+		"CREATE INDEX idx_audits_resource_type_created ON audits (resource_type, gmt_create)"); err != nil {
+		return err
 	}
-	if !mig.HasIndex(audit, "idx_audits_operation_created") {
-		if err := db.Exec("CREATE INDEX idx_audits_operation_created ON audits (operation, gmt_create)").Error; err != nil {
-			return err
+	if err := m.ensureIndex(db, audit, "idx_audits_operation_created",
+		"CREATE INDEX idx_audits_operation_created ON audits (operation, gmt_create)"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureIndex 幂等创建索引：HasIndex 检查与创建非原子，多实例并发启动时后到者可能报 duplicate index，
+// 此时重查一次，若索引已存在则视为成功，避免 AutoMigrate/启动失败。
+func (m *migrator) ensureIndex(db *gorm.DB, dst any, name, ddl string) error {
+	mig := db.Migrator()
+	if mig.HasIndex(dst, name) {
+		return nil
+	}
+	if err := db.Exec(ddl).Error; err != nil {
+		// 并发创建：其他实例可能刚建好，重查一次
+		if mig.HasIndex(dst, name) {
+			return nil
 		}
+		return err
 	}
 	return nil
 }

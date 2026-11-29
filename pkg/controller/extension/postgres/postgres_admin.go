@@ -18,6 +18,7 @@ import (
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/pkg/controller/extension/sqlbackup"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/sqlaudit"
 )
 
 const (
@@ -34,6 +35,11 @@ const (
 
 var readOnlyKeywords = map[string]struct{}{
 	"SELECT": {}, "WITH": {}, "EXPLAIN": {}, "ANALYZE": {}, "SHOW": {},
+}
+
+// pgForwardKeywords 首关键字命中后仍需检查是否包裹写语句（WITH…DELETE、EXPLAIN ANALYZE DELETE 等）
+var pgForwardKeywords = map[string]struct{}{
+	"WITH": {}, "EXPLAIN": {}, "ANALYZE": {},
 }
 
 // allowedPrivileges PG GRANT 权限白名单
@@ -82,8 +88,15 @@ func pgFirstKeyword(sqlText string) string {
 }
 
 func pgIsReadOnly(sqlText string) bool {
-	_, ok := readOnlyKeywords[pgFirstKeyword(sqlText)]
-	return ok
+	keyword := pgFirstKeyword(sqlText)
+	if _, ok := readOnlyKeywords[keyword]; !ok {
+		return false
+	}
+	// WITH/EXPLAIN/ANALYZE 可包裹写语句，需确认语句体内不含写操作关键字
+	if _, ok := pgForwardKeywords[keyword]; ok {
+		return !sqlaudit.ContainsWriteKeyword(sqlText)
+	}
+	return true
 }
 
 func pgHasMultipleStatements(sqlText string) bool {

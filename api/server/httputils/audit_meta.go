@@ -49,15 +49,27 @@ func GetAuditSQLObject(c *gin.Context) string {
 }
 
 // ApplySQLAudit 复用控制器的只读判定和语句拆分结果。
+// 仅当控制器判定为只读、且所有语句在引号/注释之外均不含写操作关键字时才跳过审计，
+// 作为只读判定疏漏的防御式兜底，避免写语句绕过审计。
 func ApplySQLAudit(ctx context.Context, readOnly bool, database string, statements ...string) {
 	c, ok := ctx.(*gin.Context)
 	if !ok || c == nil {
 		return
 	}
-	if readOnly {
+	if readOnly && !containsWriteKeyword(statements) {
 		c.Set(auditSkipKey, true)
 		return
 	}
 	c.Set(auditDetailKey, sqlaudit.Summary(statements...))
 	c.Set(auditSQLObjectKey, sqlaudit.Tables(database, statements...))
+}
+
+// containsWriteKeyword 判断任一条语句是否含写操作关键字。
+func containsWriteKeyword(statements []string) bool {
+	for _, statement := range statements {
+		if sqlaudit.ContainsWriteKeyword(statement) {
+			return true
+		}
+	}
+	return false
 }

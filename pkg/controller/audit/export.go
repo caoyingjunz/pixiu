@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -33,7 +35,10 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
-const auditExportBatch = 2000
+const (
+	auditExportBatch   = 2000
+	auditExportMaxRows = 50000
+)
 
 var csvBOM = []byte{0xEF, 0xBB, 0xBF}
 
@@ -113,6 +118,13 @@ func (a *audit) Export(ctx context.Context, listOption types.ListOptions) (*Audi
 	if err != nil {
 		klog.Errorf("failed to count audits for export: %v", err)
 		return nil, errors.ErrServerInternal
+	}
+	// 限制导出行数，避免全部命中行累积进内存导致 OOM
+	if total > auditExportMaxRows {
+		return nil, errors.NewError(
+			fmt.Errorf("导出条数 %d 超过上限 %d，请缩小时间范围后重试", total, auditExportMaxRows),
+			http.StatusBadRequest,
+		)
 	}
 
 	var buf bytes.Buffer

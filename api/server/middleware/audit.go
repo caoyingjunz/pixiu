@@ -59,7 +59,13 @@ func Audit(o *options.Options) gin.HandlerFunc {
 		startTime := time.Now()
 		c.Next()
 		respCode := auditResponseCode(c)
-		if respCode == http.StatusTooManyRequests || respCode == http.StatusNotFound || respCode == http.StatusMethodNotAllowed {
+		// 429 限流直接跳过。
+		if respCode == http.StatusTooManyRequests {
+			return
+		}
+		// 404/405 仅在路由未命中（FullPath 为空）时视为框架级噪声跳过；
+		// handler 主动返回的 404/405（如删除不存在资源、越权）仍需入审计。
+		if (respCode == http.StatusNotFound || respCode == http.StatusMethodNotAllowed) && c.FullPath() == "" {
 			return
 		}
 		if httputils.ShouldSkipAudit(c) {
