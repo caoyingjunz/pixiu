@@ -36,7 +36,47 @@ func (m *migrator) AutoMigrate() error {
 		}
 	}
 
+	if err := m.ensureAuditIndexes(db); err != nil {
+		return err
+	}
 	return m.migrateAPIGroupColumn(db)
+}
+
+func (m *migrator) ensureAuditIndexes(db *gorm.DB) error {
+	audit := &model.Audit{}
+	if !db.Migrator().HasTable(audit) {
+		return nil
+	}
+	if err := m.ensureIndex(db, audit, "idx_audits_gmt_create",
+		"CREATE INDEX idx_audits_gmt_create ON audits (gmt_create)"); err != nil {
+		return err
+	}
+	if err := m.ensureIndex(db, audit, "idx_audits_resource_type_created",
+		"CREATE INDEX idx_audits_resource_type_created ON audits (resource_type, gmt_create)"); err != nil {
+		return err
+	}
+	if err := m.ensureIndex(db, audit, "idx_audits_operation_created",
+		"CREATE INDEX idx_audits_operation_created ON audits (operation, gmt_create)"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensureIndex 幂等创建索引：HasIndex 检查与创建非原子，多实例并发启动时后到者可能报 duplicate index，
+// 此时重查一次，若索引已存在则视为成功，避免 AutoMigrate/启动失败。
+func (m *migrator) ensureIndex(db *gorm.DB, dst any, name, ddl string) error {
+	mig := db.Migrator()
+	if mig.HasIndex(dst, name) {
+		return nil
+	}
+	if err := db.Exec(ddl).Error; err != nil {
+		// 并发创建：其他实例可能刚建好，重查一次
+		if mig.HasIndex(dst, name) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // migrateAPIGroupColumn 将历史保留字段 group 迁移到 api_group，避免 MySQL 保留字导致读写异常

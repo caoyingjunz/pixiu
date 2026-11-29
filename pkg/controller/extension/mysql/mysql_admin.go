@@ -38,6 +38,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/extension/sqlbackup"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/sqlaudit"
 )
 
 const (
@@ -58,6 +59,11 @@ const (
 // readOnlyKeywords 只读语句关键字：控制台普通用户仅可执行这类语句
 var readOnlyKeywords = map[string]struct{}{
 	"SELECT": {}, "SHOW": {}, "DESC": {}, "DESCRIBE": {}, "EXPLAIN": {}, "WITH": {},
+}
+
+// forwardKeywords 首关键字命中后仍需检查是否包裹写语句（WITH…DELETE、EXPLAIN ANALYZE DELETE 等）
+var forwardKeywords = map[string]struct{}{
+	"WITH": {}, "EXPLAIN": {},
 }
 
 // allowedPrivileges GRANT 权限白名单（大写归一后匹配）
@@ -122,8 +128,15 @@ func firstKeyword(sqlText string) string {
 
 // isReadOnlyStatement 判定是否只读语句
 func isReadOnlyStatement(sqlText string) bool {
-	_, ok := readOnlyKeywords[firstKeyword(sqlText)]
-	return ok
+	keyword := firstKeyword(sqlText)
+	if _, ok := readOnlyKeywords[keyword]; !ok {
+		return false
+	}
+	// WITH/EXPLAIN 可包裹写语句，需确认语句体内不含写操作关键字
+	if _, ok := forwardKeywords[keyword]; ok {
+		return !sqlaudit.ContainsWriteKeyword(sqlText)
+	}
+	return true
 }
 
 // hasMultipleStatements 检测是否包含多条语句（忽略引号与注释内的分号），控制台禁止多语句
@@ -307,6 +320,7 @@ func (c *controller) ExecuteSQL(ctx context.Context, datasourceId int64, req *ty
 			return nil, err
 		}
 	}
+	httputils.ApplySQLAudit(ctx, readOnly, req.Database, req.SQL)
 
 	dbConn, _, err := c.connFor(ctx, datasourceId)
 	if err != nil {
@@ -372,14 +386,18 @@ func (c *controller) executeStatementsBatch(ctx context.Context, datasourceId in
 	}
 
 	// 写/DDL/管理语句门禁：任一条非只读即要求管理员，与单条执行一致
+	mutating := make([]string, 0, len(statements))
 	for _, st := range statements {
 		if !isReadOnlyStatement(st.Text) {
-			if err := requireMySQLAdmin(ctx); err != nil {
-				return nil, err
-			}
-			break
+			mutating = append(mutating, st.Text)
 		}
 	}
+	if len(mutating) > 0 {
+		if err := requireMySQLAdmin(ctx); err != nil {
+			return nil, err
+		}
+	}
+	httputils.ApplySQLAudit(ctx, len(mutating) == 0, req.Database, mutating...)
 
 	dbConn, _, err := c.connFor(ctx, datasourceId)
 	if err != nil {
