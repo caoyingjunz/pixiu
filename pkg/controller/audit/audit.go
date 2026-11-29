@@ -28,6 +28,7 @@ import (
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
+	rbacaccess "github.com/caoyingjunz/pixiu/pkg/rbac/access"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
@@ -193,7 +194,7 @@ func (a *audit) hasPlatformAudit(ctx context.Context, user *model.User) (bool, e
 	if user.Role == model.RoleRoot {
 		return true, nil
 	}
-	ok, err := a.factory.API().ExistsByRoleMethodPath(ctx, int64(user.Role), http.MethodGet, "/pixiu/audits")
+	ok, err := a.factory.API().ExistsByRoleMethodPath(ctx, int64(user.Role), http.MethodGet, rbacaccess.PathAudits)
 	if err != nil {
 		klog.Errorf("failed to check audit list permission for role %d: %v", user.Role, err)
 		return false, errors.ErrServerInternal

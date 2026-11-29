@@ -40,10 +40,11 @@ const (
 	pathAuthLogout      = "/pixiu/auth/logout"
 	pathAuthRefresh     = "/pixiu/auth/refresh"
 	pathAuditsRecent    = "/pixiu/audits/recent"
-	pathAudits          = "/pixiu/audits"
-	pathAuditsExport    = "/pixiu/audits/export"
-	pathProxy           = "/pixiu/proxy/:clusterName/*act"
-	pathExternal        = "/pixiu/external/*act"
+	// PathAudits 审计列表路由模板，供权限判定复用（导出以避免路径在多处硬编码）
+	PathAudits       = "/pixiu/audits"
+	pathAuditsExport = "/pixiu/audits/export"
+	pathProxy        = "/pixiu/proxy/:clusterName/*act"
+	pathExternal     = "/pixiu/external/*act"
 )
 
 // Classify 根据角色与请求路由模板分类决策（不含 DB 查询）。
@@ -80,7 +81,7 @@ func AllowedBySet(set map[string]bool, method, fullPath string) bool {
 	}
 	// 能查看审计列表即可导出当前筛选结果
 	if method == http.MethodGet && fullPath == pathAuditsExport {
-		return rbacapi.Match(set, http.MethodGet, pathAudits)
+		return rbacapi.Match(set, http.MethodGet, PathAudits)
 	}
 	return false
 }
