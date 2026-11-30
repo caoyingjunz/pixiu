@@ -102,7 +102,7 @@ func listMySQLTablePage(ctx context.Context, db *sql.DB, database string, opts t
 		opts.PageSize = 10
 	}
 	filter, order, keyword := mysqlTablePageCriteria(opts)
-	const from = ` FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?`
+	const from = ` FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?` + mysqlBaseTableFilter
 	filterArgs := []any{keyword}
 	if opts.FilterField == "all" {
 		filterArgs = append(filterArgs, keyword, keyword)
@@ -126,7 +126,7 @@ func listMySQLTablePage(ctx context.Context, db *sql.DB, database string, opts t
 	if !opts.OmitCounts && offset >= result.Total {
 		return result, nil
 	}
-	where := ` WHERE TABLE_SCHEMA = ?`
+	where := ` WHERE TABLE_SCHEMA = ?` + mysqlBaseTableFilter
 	args := []any{database}
 	if filter != "" {
 		where += ` AND ` + filter

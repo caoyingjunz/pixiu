@@ -642,8 +642,13 @@ WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped`
 		detail.Columns = append(detail.Columns, col)
 	}
 
-	// 基于已获取的列信息重建 DDL，避免重复查询 pg_attribute/pg_index
-	detail.DDL = buildPgTableDDL(schema, table, detail.Columns)
+	// 基于已获取的列信息重建 DDL，避免重复查询 pg_attribute/pg_index；
+	// 视图/物化视图没有建表语句，改用 pg_get_viewdef 还原真实定义
+	if detail.RelKind == "v" || detail.RelKind == "m" {
+		detail.DDL = pgViewDDL(ctx, dbConn, schema, table, detail.RelKind)
+	} else {
+		detail.DDL = buildPgTableDDL(schema, table, detail.Columns)
+	}
 
 	// 索引信息
 	idxRows, err := dbConn.QueryContext(ctx, `
@@ -805,6 +810,26 @@ func buildPgFullType(dataType, udtName string, charLen, numPrec int) string {
 		return fmt.Sprintf("numeric(%d)", numPrec)
 	}
 	return dataType
+}
+
+// pgViewDDL 用 pg_get_viewdef 还原视图/物化视图定义，避免把视图错显示成 CREATE TABLE
+func pgViewDDL(ctx context.Context, dbConn *sql.DB, schema, table, relKind string) string {
+	var definition string
+	if err := dbConn.QueryRowContext(ctx,
+		`select pg_catalog.pg_get_viewdef(c.oid, true) from pg_catalog.pg_class c
+		join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+		where n.nspname = $1 and c.relname = $2`, schema, table).Scan(&definition); err != nil {
+		return ""
+	}
+	definition = strings.TrimSpace(definition)
+	if definition == "" {
+		return ""
+	}
+	kind := "VIEW"
+	if relKind == "m" {
+		kind = "MATERIALIZED VIEW"
+	}
+	return fmt.Sprintf("CREATE %s %s.%s AS\n%s", kind, pgQuoteIdent(schema), pgQuoteIdent(table), definition)
 }
 
 // buildPgTableDDL 基于已查询的列信息重建 CREATE TABLE 语句，避免重复查询目录表
