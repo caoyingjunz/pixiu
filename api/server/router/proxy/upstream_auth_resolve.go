@@ -26,10 +26,26 @@ import (
 
 	"github.com/caoyingjunz/pixiu/pkg/controller/datasource"
 	datasourceauth "github.com/caoyingjunz/pixiu/pkg/datasource/auth"
+	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 const upstreamDatasourceIDHeader = "X-Pixiu-Datasource-Id"
+
+// datasourceTLSSkipVerify 读取已保存数据源是否跳过上游证书校验（日志/中间件共用 log，告警用 alert）。
+func datasourceTLSSkipVerify(datasource *types.Datasource) bool {
+	if datasource == nil {
+		return false
+	}
+	switch datasource.Type {
+	case model.DatasourceTypeLog, model.DatasourceTypeMiddleware:
+		return datasource.Config.Log != nil && datasource.Config.Log.TLSSkipVerify
+	case model.DatasourceTypeAlert:
+		return datasource.Config.Alert != nil && datasource.Config.Alert.TLSSkipVerify
+	default:
+		return false
+	}
+}
 
 // resolveProxyDatasource consumes the datasource ID before forwarding upstream.
 func (p *proxyRouter) resolveProxyDatasource(c *gin.Context) (*types.Datasource, error) {

@@ -29,13 +29,14 @@ import (
 
 // Endpoint 描述一次上游查询所需的连接信息（与前端实时查询语义对齐）。
 type Endpoint struct {
-	SubType     model.DatasourceSubType
-	External    bool
-	ClusterName string
-	BaseURL     string
-	Username    string
-	Password    string
-	Headers     map[string]string
+	SubType       model.DatasourceSubType
+	External      bool
+	ClusterName   string
+	BaseURL       string
+	Username      string
+	Password      string
+	Headers       map[string]string
+	TLSSkipVerify bool
 }
 
 // InClusterEndpoint 解析后的集群内 Service 地址。
@@ -72,6 +73,7 @@ func ParseEndpoint(ds *model.Datasource) (*Endpoint, error) {
 		ep.BaseURL = strings.TrimSpace(cfg.Alert.URL)
 		ep.Username = cfg.Alert.UserName
 		ep.Password = cfg.Alert.Password
+		ep.TLSSkipVerify = cfg.Alert.TLSSkipVerify
 	case model.DatasourceTypeLog:
 		if cfg.Log == nil || strings.TrimSpace(cfg.Log.URL) == "" {
 			return nil, fmt.Errorf("datasource %d missing log.url", ds.Id)
@@ -79,6 +81,7 @@ func ParseEndpoint(ds *model.Datasource) (*Endpoint, error) {
 		ep.BaseURL = strings.TrimSpace(cfg.Log.URL)
 		ep.Username = cfg.Log.UserName
 		ep.Password = cfg.Log.Password
+		ep.TLSSkipVerify = cfg.Log.TLSSkipVerify
 	default:
 		return nil, fmt.Errorf("unsupported datasource type %d", ds.Type)
 	}
