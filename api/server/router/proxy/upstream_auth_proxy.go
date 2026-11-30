@@ -141,9 +141,9 @@ func proxyPodRequest(
 	return nil
 }
 
-func (p *proxyRouter) prepareExternalDatasourceRequest(c *gin.Context, target *url.URL, datasource *types.Datasource) (string, error) {
+func (p *proxyRouter) prepareExternalDatasourceRequest(c *gin.Context, target *url.URL, datasource *types.Datasource, skipTLSVerify bool) (string, error) {
 	return datasourceauth.Prepare(c.Request.Context(), datasource, target, func(request *http.Request) (*http.Response, error) {
-		return (&http.Client{Transport: externalProxyTransport, Timeout: externalProxyRequestTimeout}).Do(request)
+		return (&http.Client{Transport: externalProxyTransportFor(skipTLSVerify), Timeout: externalProxyRequestTimeout}).Do(request)
 	})
 }
 

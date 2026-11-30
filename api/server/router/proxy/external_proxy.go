@@ -18,6 +18,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,11 +34,14 @@ import (
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	datasourceauth "github.com/caoyingjunz/pixiu/pkg/datasource/auth"
+	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 const (
 	externalProxyTargetQueryKey         = "url"
 	externalProxyAuthorizationHeaderKey = "X-Pixiu-Proxy-Authorization"
+	// externalProxyTLSSkipVerifyHeaderKey 供添加模式（尚无数据源 ID）透传「跳过证书校验」的表单状态
+	externalProxyTLSSkipVerifyHeaderKey = "X-Pixiu-TLS-Skip-Verify"
 )
 
 const (
@@ -51,17 +56,41 @@ const (
 var errExternalProxyResponseTooLarge = errors.New("external proxy response exceeds size limit")
 var errExternalProxyRequestTooLarge = errors.New("external proxy request exceeds size limit")
 
-var externalProxyTransport = &http.Transport{
-	Proxy: http.ProxyFromEnvironment,
-	DialContext: (&net.Dialer{
-		Timeout: externalProxyDialTimeout,
-	}).DialContext,
-	ForceAttemptHTTP2:     true,
-	MaxIdleConns:          100,
-	IdleConnTimeout:       externalProxyIdleConnTimeout,
-	TLSHandshakeTimeout:   externalProxyTLSHandshakeTimeout,
-	ExpectContinueTimeout: 1 * time.Second,
-	ResponseHeaderTimeout: externalProxyResponseHeaderTimeout,
+// newExternalProxyTransport 构建上游 HTTP transport；skipTLSVerify 用于自签/内网 CA 场景。
+func newExternalProxyTransport(skipTLSVerify bool) *http.Transport {
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout: externalProxyDialTimeout,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       externalProxyIdleConnTimeout,
+		TLSHandshakeTimeout:   externalProxyTLSHandshakeTimeout,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: externalProxyResponseHeaderTimeout,
+	}
+	if skipTLSVerify {
+		// 自签证书或内网 CA 无法进系统信任库，由用户显式开启跳过校验
+		transport.TLSClientConfig = &tls.Config{
+			InsecureSkipVerify: true,             //nolint:gosec
+			MinVersion:         tls.VersionTLS12, // 公有云托管服务的最低要求
+		}
+	}
+	return transport
+}
+
+var (
+	externalProxyTransport         = newExternalProxyTransport(false)
+	externalProxyInsecureTransport = newExternalProxyTransport(true)
+)
+
+// externalProxyTransportFor 按是否跳过证书校验选择上游 transport。
+func externalProxyTransportFor(skipTLSVerify bool) *http.Transport {
+	if skipTLSVerify {
+		return externalProxyInsecureTransport
+	}
+	return externalProxyTransport
 }
 
 func (p *proxyRouter) externalProxyHandler(c *gin.Context) {
@@ -106,12 +135,27 @@ func (p *proxyRouter) externalProxyHandler(c *gin.Context) {
 			return
 		}
 	}
-	datasourceAuth, err := p.prepareExternalDatasourceRequest(c, target, datasource)
+	skipTLSVerify := resolveExternalProxyTLSSkipVerify(c, datasource)
+	datasourceAuth, err := p.prepareExternalDatasourceRequest(c, target, datasource, skipTLSVerify)
 	if err != nil {
 		httputils.SetFailed(c, resp, err)
 		return
 	}
-	p.forwardExternalRequest(c, resp, target, c.Request, datasourceAuth)
+	p.forwardExternalRequest(c, resp, target, c.Request, datasourceAuth, skipTLSVerify)
+}
+
+// resolveExternalProxyTLSSkipVerify 决定本次转发是否跳过上游证书校验。
+// 请求头优先（添加模式尚无数据源 ID，只能靠表单状态透传），否则取已保存数据源的配置。
+func resolveExternalProxyTLSSkipVerify(c *gin.Context, datasource *types.Datasource) bool {
+	raw := strings.TrimSpace(c.Request.Header.Get(externalProxyTLSSkipVerifyHeaderKey))
+	// 该头只对后端有效，不能透传给上游
+	c.Request.Header.Del(externalProxyTLSSkipVerifyHeaderKey)
+	if raw != "" {
+		if skip, err := strconv.ParseBool(raw); err == nil {
+			return skip
+		}
+	}
+	return datasourceTLSSkipVerify(datasource)
 }
 
 func resolveExternalProxyTarget(c *gin.Context, act, escapedAct string) (*url.URL, error) {
@@ -148,9 +192,9 @@ func resolveExternalProxyTarget(c *gin.Context, act, escapedAct string) (*url.UR
 	return &targetURL, nil
 }
 
-func (p *proxyRouter) forwardExternalRequest(c *gin.Context, resp *httputils.Response, targetURL *url.URL, upstreamReq *http.Request, datasourceAuth string) {
+func (p *proxyRouter) forwardExternalRequest(c *gin.Context, resp *httputils.Response, targetURL *url.URL, upstreamReq *http.Request, datasourceAuth string, skipTLSVerify bool) {
 	reverseProxy := httputil.NewSingleHostReverseProxy(targetURL)
-	reverseProxy.Transport = externalProxyTransport
+	reverseProxy.Transport = externalProxyTransportFor(skipTLSVerify)
 	reverseProxy.Director = func(r *http.Request) {
 		r.URL.Scheme = targetURL.Scheme
 		r.URL.Host = targetURL.Host
@@ -163,7 +207,7 @@ func (p *proxyRouter) forwardExternalRequest(c *gin.Context, resp *httputils.Res
 		r.Header = make(http.Header)
 		for key, values := range upstreamReq.Header {
 			lowerKey := strings.ToLower(strings.TrimSpace(key))
-			if lowerKey == "authorization" || lowerKey == "cookie" || lowerKey == strings.ToLower(externalProxyAuthorizationHeaderKey) || lowerKey == strings.ToLower(upstreamDatasourceIDHeader) {
+			if lowerKey == "authorization" || lowerKey == "cookie" || lowerKey == strings.ToLower(externalProxyAuthorizationHeaderKey) || lowerKey == strings.ToLower(upstreamDatasourceIDHeader) || lowerKey == strings.ToLower(externalProxyTLSSkipVerifyHeaderKey) {
 				continue
 			}
 			for _, value := range values {

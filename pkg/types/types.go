@@ -394,6 +394,8 @@ type LogSourceConfig struct {
 	URL      string `json:"url,omitempty"`
 	UserName string `json:"user_name,omitempty"`
 	Password string `json:"password,omitempty"`
+	// TLSSkipVerify 跳过上游 TLS 证书校验（自签或内网 CA 场景由用户显式开启）
+	TLSSkipVerify bool `json:"tls_skip_verify,omitempty"`
 }
 
 type AlertSourceConfig struct {
@@ -401,6 +403,8 @@ type AlertSourceConfig struct {
 
 	UserName string `json:"user_name,omitempty"`
 	Password string `json:"password,omitempty"`
+	// TLSSkipVerify 跳过上游 TLS 证书校验（自签或内网 CA 场景由用户显式开启）
+	TLSSkipVerify bool `json:"tls_skip_verify,omitempty"`
 }
 
 // Redis 部署模式
