@@ -50,7 +50,7 @@ var allowedPrivileges = map[string]struct{}{
 }
 
 var (
-	pgIdentPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_$]{0,62}$`)
+	pgIdentPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_$-]{0,62}$`)
 	pgParameterPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
