@@ -110,14 +110,14 @@ func (u *Upgrade) ProbeVersion(ctx context.Context) error {
 		klog.Errorf("查询当前使用版本失败: %v", err)
 		return nil
 	}
-	currentVersion := ""
-	if currentRecord != nil {
+
+	// 当前版本：优先 is_current 记录；无记录（未走内置升级流程的部署）或记录为空时用
+	// DefaultVersion 兜底，与前端「当前版本」展示口径一致（CurrentVersion 同样兜底），
+	currentVersion := upgradecontroller.DefaultVersion
+	if currentRecord != nil && currentRecord.VersionTag != "" {
 		currentVersion = currentRecord.VersionTag
 	}
-	currentCommit := ""
-	if commit := strings.SplitN(u.buildVersion, "-", 2); len(commit) > 0 {
-		currentCommit = commit[0]
-	}
+	currentCommit := deriveCommitID(u.buildVersion)
 
 	latest, err := fetchLatestVersion(ctx, u.cfg.VersionURL, currentVersion, currentCommit)
 	if err != nil {
@@ -293,4 +293,28 @@ func (u *Upgrade) resolveImage(info *VersionInfo) (string, error) {
 		return "", fmt.Errorf("版本源未返回镜像地址，且未配置 upgrade.image_repository")
 	}
 	return fmt.Sprintf("%s:%s", u.cfg.ImageRepository, info.Version), nil
+}
+
+// deriveCommitID 从编译版本号推导 commit id：仅 dev 构建（<hash>-<14位yyyyMMddHHmmss时间戳>）
+// 可推导；发布镜像的编译版本是发布 tag（如 v2.0.2-beta.3），不含独立 commit，返回空串，
+// 避免把 tag 首段误当作 commit 上报。
+func deriveCommitID(buildVersion string) string {
+	parts := strings.SplitN(buildVersion, "-", 2)
+	if len(parts) != 2 || parts[0] == "" || !isDevBuildTimestamp(parts[1]) {
+		return ""
+	}
+	return parts[0]
+}
+
+// isDevBuildTimestamp 判断后缀是否为 dev 构建追加的 yyyyMMddHHmmss 时间戳。
+func isDevBuildTimestamp(s string) bool {
+	if len(s) != 14 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
