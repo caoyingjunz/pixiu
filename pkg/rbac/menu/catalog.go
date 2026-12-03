@@ -63,6 +63,10 @@ func Catalog() []Definition {
 		// 数据源独立为顶级菜单，与「监控告警」同级；菜单码保持不变，兼容既有 role_menus 绑定
 		{Code: "monitor.datasource", Title: "数据源", Path: "/datasource", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/datasources"}},
 
+		// DevOps：Tekton 实例入口（安装/卸载走应用商店，资源列表经通用 kube 代理直连集群，仅管理员可见）
+		{Code: "devops", Title: "DevOps", Path: "/devops", Kind: KindDirectory},
+		{Code: "devops.tekton", ParentCode: "devops", Title: "Tekton", Path: "/devops/tekton", Kind: KindMenu, AdminOnly: true},
+
 		{Code: "ai", Title: "智能助手", Path: "/ai", Kind: KindDirectory},
 		{Code: "ai.account", ParentCode: "ai", Title: "AI 账号", Path: "/ai/ai-account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/assistant/accounts"}},
 
@@ -72,6 +76,9 @@ func Catalog() []Definition {
 		{Code: "backup", Title: "备份恢复", Path: "/backup", Kind: KindDirectory},
 		{Code: "backup.plans", ParentCode: "backup", Title: "备份计划", Path: "/backup/plans", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/backup/plans"}},
 		{Code: "backup.restores", ParentCode: "backup", Title: "恢复任务", Path: "/backup/restores", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/backup/restores"}},
+
+		{Code: "cicd", Title: "CI/CD", Path: "/cicd", Kind: KindDirectory},
+		{Code: "cicd.pipelines", ParentCode: "cicd", Title: "流水线", Path: "/cicd/pipelines", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/cicd/pipelines"}},
 
 		// 应用商店为普通菜单（普通用户可见）；用自身 Chart 列表接口推导，避免仅有集群查看权就带出无关菜单
 		// 导入 / 删除仍在 controller 用 CheckRoot 守卫，普通用户仅可浏览与安装
