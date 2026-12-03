@@ -63,6 +63,10 @@ func Catalog() []Definition {
 		// 数据源独立为顶级菜单，与「监控告警」同级；菜单码保持不变，兼容既有 role_menus 绑定
 		{Code: "monitor.datasource", Title: "数据源", Path: "/datasource", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/datasources"}},
 
+		// DevOps：Tekton 实例入口（安装/卸载走应用商店，资源列表经通用 kube 代理直连集群，仅管理员可见）
+		{Code: "devops", Title: "DevOps", Path: "/devops", Kind: KindDirectory},
+		{Code: "devops.tekton", ParentCode: "devops", Title: "Tekton", Path: "/devops/tekton", Kind: KindMenu, AdminOnly: true},
+
 		{Code: "ai", Title: "智能助手", Path: "/ai", Kind: KindDirectory},
 		{Code: "ai.account", ParentCode: "ai", Title: "AI 账号", Path: "/ai/ai-account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/assistant/accounts"}},
 
