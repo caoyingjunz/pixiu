@@ -273,9 +273,9 @@ func (c *cicd) MarkStaleRunningFailed(ctx context.Context, cutoff time.Time) (in
 	f := c.db.WithContext(ctx).Model(&model.CICDRun{}).
 		Where("status = ? AND gmt_modified < ?", model.CICDRunRunning, cutoff).
 		Updates(map[string]interface{}{
-			"status":      model.CICDRunFailed,
-			"message":     "运行超时或控制面重启，状态已收口为 failed",
-			"finished_at": now,
+			"status":       model.CICDRunFailed,
+			"message":      "运行超时或控制面重启，状态已收口为 failed",
+			"finished_at":  now,
 			"gmt_modified": now,
 		})
 	return f.RowsAffected, f.Error

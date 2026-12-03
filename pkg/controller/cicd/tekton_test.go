@@ -76,9 +76,9 @@ func TestRenderPipelineSpecTemplate(t *testing.T) {
 func TestRenderPipelineSpecRaw(t *testing.T) {
 	raw := `{"apiVersion":"tekton.dev/v1","kind":"PipelineRun","metadata":{"name":"custom"}}`
 	obj, err := renderPipelineSpec(RunSpec{
-		EngineName: "ignored",
-		SpecMode:   "raw",
-		Template:   "source-build",
+		EngineName:   "ignored",
+		SpecMode:     "raw",
+		Template:     "source-build",
 		PipelineYaml: raw,
 	})
 	if err != nil {

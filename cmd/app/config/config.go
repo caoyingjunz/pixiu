@@ -73,10 +73,10 @@ type CICDOptions struct {
 }
 
 type CICDBuildOptions struct {
-	Tool            string `yaml:"tool"`
-	Isolation       string `yaml:"isolation"`
-	StorageDriver   string `yaml:"storage_driver"`
-	InsecureRegistry bool  `yaml:"insecure_registry"`
+	Tool             string `yaml:"tool"`
+	Isolation        string `yaml:"isolation"`
+	StorageDriver    string `yaml:"storage_driver"`
+	InsecureRegistry bool   `yaml:"insecure_registry"`
 }
 
 func (o *CICDOptions) SetDefaults() {

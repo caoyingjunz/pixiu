@@ -44,24 +44,24 @@ var (
 
 // RunSpec 引擎无关的运行参数，由 controller 从 pipeline config 组装。
 type RunSpec struct {
-	EngineName     string
-	Namespace      string
-	Config         types.PipelineConfig
-	PipelineYaml   string
-	SpecMode       string
-	Template       string
-	TimeoutSeconds int
+	EngineName      string
+	Namespace       string
+	Config          types.PipelineConfig
+	PipelineYaml    string
+	SpecMode        string
+	Template        string
+	TimeoutSeconds  int
 	CredentialLabel string
 }
 
 // RunStatus 引擎无关的运行状态结果。
 type RunStatus struct {
-	Status     model.CICDRunStatus
-	Message    string
-	Digest     string
-	CommitSha  string
-	ImageTag   string
-	Finished   bool
+	Status    model.CICDRunStatus
+	Message   string
+	Digest    string
+	CommitSha string
+	ImageTag  string
+	Finished  bool
 }
 
 // PodRef 构建 Pod 引用，供日志采集使用。
@@ -235,7 +235,7 @@ func renderPipelineSpec(spec RunSpec) (map[string]interface{}, error) {
 				"workspaces": []interface{}{map[string]interface{}{"name": "source", "workspace": "git-auth"}},
 			},
 			map[string]interface{}{
-				"name": "build-push",
+				"name":     "build-push",
 				"runAfter": []interface{}{"clone"},
 				"taskSpec": map[string]interface{}{
 					"params": []interface{}{
@@ -251,15 +251,15 @@ func renderPipelineSpec(spec RunSpec) (map[string]interface{}, error) {
 							"name": "buildah", "image": "quay.io/buildah/stable:v1.39.0",
 							"script": buildScript,
 							"securityContext": map[string]interface{}{
-								"runAsNonRoot": false,
+								"runAsNonRoot":             false,
 								"allowPrivilegeEscalation": false,
-								"capabilities": map[string]interface{}{"drop": []interface{}{"ALL"}},
-								"seccompProfile": map[string]interface{}{"type": "RuntimeDefault"},
+								"capabilities":             map[string]interface{}{"drop": []interface{}{"ALL"}},
+								"seccompProfile":           map[string]interface{}{"type": "RuntimeDefault"},
 							},
 						},
 						map[string]interface{}{
-							"name": "write-result",
-							"image": "alpine:3.20",
+							"name":   "write-result",
+							"image":  "alpine:3.20",
 							"script": "cat /tmp/digest-sha | tr -d '\\n' > $(results.IMAGE_DIGEST.path)",
 						},
 					},
@@ -279,7 +279,7 @@ func renderPipelineSpec(spec RunSpec) (map[string]interface{}, error) {
 		"metadata": map[string]interface{}{
 			"name": spec.EngineName,
 			"labels": map[string]interface{}{
-				"pixiu.io/cicd": "true",
+				"pixiu.io/cicd":        "true",
 				"pixiu.io/engine-name": spec.EngineName,
 			},
 		},
@@ -292,8 +292,8 @@ func renderPipelineSpec(spec RunSpec) (map[string]interface{}, error) {
 				map[string]interface{}{"name": "image-tag", "value": imageTag},
 				map[string]interface{}{"name": "build-args", "value": buildArgs},
 			},
-			"workspaces":     workspaceBindings,
-			"timeouts":       map[string]interface{}{"pipeline": fmt.Sprintf("%ds", timeout)},
+			"workspaces":              workspaceBindings,
+			"timeouts":                map[string]interface{}{"pipeline": fmt.Sprintf("%ds", timeout)},
 			"ttlSecondsAfterFinished": 86400,
 		},
 	}

@@ -287,9 +287,9 @@ func (c *controller) finishRunStatus(runId int64, status model.CICDRunStatus, me
 // ---- 日志落盘与 SSE ----
 
 type cicdLogSink struct {
-	mu    sync.Mutex
-	f     *os.File
-	pods  map[string]bool
+	mu   sync.Mutex
+	f    *os.File
+	pods map[string]bool
 }
 
 func newCICDLogSink(path string) *cicdLogSink {

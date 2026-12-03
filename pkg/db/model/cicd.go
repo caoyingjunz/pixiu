@@ -82,37 +82,37 @@ type CICDPipeline struct {
 type CICDRun struct {
 	pixiu.Model
 
-	PipelineId     int64           `gorm:"not null;index:idx_cicd_runs_pipeline_id,priority:1" json:"pipeline_id"`
-	TenantId       int64           `gorm:"not null;default:0;index:idx_cicd_runs_tenant_id" json:"tenant_id"`
-	ClusterId      int64           `gorm:"not null;default:0" json:"cluster_id"`
-	Namespace      string          `gorm:"type:varchar(128)" json:"namespace"`
-	TriggerType    CICDTriggerType `gorm:"type:varchar(16);not null;default:'manual'" json:"trigger_type"`
-	Status         CICDRunStatus   `gorm:"type:varchar(16);not null;index:idx_cicd_runs_status" json:"status"`
-	Engine         string          `gorm:"type:varchar(16);not null;default:'tekton'" json:"engine"`
-	EngineName     string          `gorm:"type:varchar(191);not null;index:idx_cicd_runs_engine_name" json:"engine_name"`
-	GitRef         string          `gorm:"type:varchar(191)" json:"git_ref"`
-	CommitSha      string          `gorm:"type:varchar(64)" json:"commit_sha"`
-	ImageRepo      string          `gorm:"type:varchar(255)" json:"image_repo"`
-	ImageTag       string          `gorm:"type:varchar(128)" json:"image_tag"`
-	ImageDigest    string          `gorm:"type:varchar(128)" json:"image_digest"`
-	Params         string          `gorm:"type:longtext" json:"params"`
-	Message        string          `gorm:"type:text" json:"message"`
-	LogKey         string          `gorm:"type:varchar(255)" json:"log_key"`
-	StartedAt      *time.Time      `gorm:"column:started_at;type:datetime" json:"started_at"`
-	FinishedAt     *time.Time      `gorm:"column:finished_at;type:datetime" json:"finished_at"`
-	DurationMs     int64           `gorm:"default:0" json:"duration_ms"`
-	CreatedBy      int64           `gorm:"not null;default:0;index:idx_cicd_runs_created_by" json:"created_by"`
-	CreatedByName  string          `gorm:"type:varchar(64)" json:"created_by_name"`
+	PipelineId    int64           `gorm:"not null;index:idx_cicd_runs_pipeline_id,priority:1" json:"pipeline_id"`
+	TenantId      int64           `gorm:"not null;default:0;index:idx_cicd_runs_tenant_id" json:"tenant_id"`
+	ClusterId     int64           `gorm:"not null;default:0" json:"cluster_id"`
+	Namespace     string          `gorm:"type:varchar(128)" json:"namespace"`
+	TriggerType   CICDTriggerType `gorm:"type:varchar(16);not null;default:'manual'" json:"trigger_type"`
+	Status        CICDRunStatus   `gorm:"type:varchar(16);not null;index:idx_cicd_runs_status" json:"status"`
+	Engine        string          `gorm:"type:varchar(16);not null;default:'tekton'" json:"engine"`
+	EngineName    string          `gorm:"type:varchar(191);not null;index:idx_cicd_runs_engine_name" json:"engine_name"`
+	GitRef        string          `gorm:"type:varchar(191)" json:"git_ref"`
+	CommitSha     string          `gorm:"type:varchar(64)" json:"commit_sha"`
+	ImageRepo     string          `gorm:"type:varchar(255)" json:"image_repo"`
+	ImageTag      string          `gorm:"type:varchar(128)" json:"image_tag"`
+	ImageDigest   string          `gorm:"type:varchar(128)" json:"image_digest"`
+	Params        string          `gorm:"type:longtext" json:"params"`
+	Message       string          `gorm:"type:text" json:"message"`
+	LogKey        string          `gorm:"type:varchar(255)" json:"log_key"`
+	StartedAt     *time.Time      `gorm:"column:started_at;type:datetime" json:"started_at"`
+	FinishedAt    *time.Time      `gorm:"column:finished_at;type:datetime" json:"finished_at"`
+	DurationMs    int64           `gorm:"default:0" json:"duration_ms"`
+	CreatedBy     int64           `gorm:"not null;default:0;index:idx_cicd_runs_created_by" json:"created_by"`
+	CreatedByName string          `gorm:"type:varchar(64)" json:"created_by_name"`
 }
 
 // CICDTrigger 定时 / Webhook 触发器（设计第 6 节，P2 预留；表结构先行，MVP 不启用）。
 type CICDTrigger struct {
 	pixiu.Model
 
-	PipelineId      int64  `gorm:"not null;index:idx_cicd_triggers_pipeline_id" json:"pipeline_id"`
-	Type            string `gorm:"type:varchar(16);not null" json:"type"`
-	SecretHash      string `gorm:"type:varchar(128)" json:"secret_hash"`
-	Config          string `gorm:"type:longtext" json:"config"`
-	Enabled         bool   `gorm:"default:true" json:"enabled"`
+	PipelineId      int64      `gorm:"not null;index:idx_cicd_triggers_pipeline_id" json:"pipeline_id"`
+	Type            string     `gorm:"type:varchar(16);not null" json:"type"`
+	SecretHash      string     `gorm:"type:varchar(128)" json:"secret_hash"`
+	Config          string     `gorm:"type:longtext" json:"config"`
+	Enabled         bool       `gorm:"default:true" json:"enabled"`
 	LastTriggeredAt *time.Time `json:"last_triggered_at"`
 }
