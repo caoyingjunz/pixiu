@@ -50,7 +50,6 @@ func (h *Helm) Release(cluster, namespace string) ReleaseInterface {
 	settings := cli.New()
 	settings.SetNamespace(namespace)
 	actionConfig := new(action.Configuration)
-	resetClientGetter := client.NewHelmRESTClientGetter(cs.Config)
 
 	// storage driver 在 Init 时按命名空间绑定：secrets driver 内部持有
 	// Secrets(namespace) 客户端，List 时据此列举。要真正跨命名空间列举，
@@ -61,6 +60,11 @@ func (h *Helm) Release(cluster, namespace string) ReleaseInterface {
 	if initNamespace == AllNamespacesToken {
 		initNamespace = ""
 	}
+	// kube client 的默认命名空间必须与 action 的 initNamespace 一致：chart 中未显式声明
+	// metadata.namespace 的资源（Deployment/ServiceAccount/Role 等）由 kube client 落位，
+	// 若沿用 kubeconfig 默认值（default），会与 .Release.Namespace（RBAC subjects 等）
+	// 不一致，非 default 命名空间安装时资源被劈裂到 default。
+	resetClientGetter := client.NewHelmRESTClientGetter(cs.Config, initNamespace)
 	actionConfig.Init(
 		resetClientGetter,
 		initNamespace,
