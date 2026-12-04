@@ -59,6 +59,9 @@ func (c *cluster) AuthorizeClusterAccess(ctx context.Context, user *model.User, 
 //   - 请求名是主集群、但调用方不能使用主集群 admin kubeconfig 时，若其在该主集群下有授权子集群，
 //     则返回子集群行（scoped kubeconfig），从而可访问主集群上的数据源（如 Prometheus），
 //     又不会借主集群名拿到 admin 凭证。
+//   - 请求名是授权子集群、但当前用户可以使用主集群 admin kubeconfig（root / 主集群 owner）时，
+//     升级到主集群行。否则超管从授权用户的子集群 URL 切回来会继续使用 scoped SA，
+//     集群级 list namespaces 会被 apiserver 403。
 func (c *cluster) AuthorizeClusterAccessByName(ctx context.Context, user *model.User, clusterName string) (*model.Cluster, error) {
 	if user == nil {
 		return nil, errors.ErrUnauthorized
@@ -75,7 +78,7 @@ func (c *cluster) AuthorizeClusterAccessByName(ctx context.Context, user *model.
 	directErr := c.ensureClusterAccess(ctx, user, obj)
 	if directErr == nil {
 		if err = controllerutil.CheckMasterKubeconfigAccess(ctx, obj); err == nil {
-			return obj, nil
+			return c.preferMasterKubeconfig(ctx, obj), nil
 		}
 		// 对主集群有 scope 等访问权但不能用 admin kubeconfig：尝试回落到本人的授权子集群
 	}
@@ -95,6 +98,23 @@ func (c *cluster) AuthorizeClusterAccessByName(ctx context.Context, user *model.
 		return nil, directErr
 	}
 	return nil, errors.ErrForbidden
+}
+
+// preferMasterKubeconfig 在调用方已获准使用当前行 kubeconfig 时，若该行是授权子集群且
+// 调用方还能使用主集群 admin kubeconfig，则改用主集群行。受限用户仍停留在子集群 scoped 凭证。
+func (c *cluster) preferMasterKubeconfig(ctx context.Context, obj *model.Cluster) *model.Cluster {
+	if obj == nil || obj.PermissionId == 0 || obj.OwnerReference == 0 {
+		return obj
+	}
+	master, err := c.factory.Cluster().Get(ctx, obj.OwnerReference)
+	if err != nil || master == nil {
+		return obj
+	}
+	if err = controllerutil.CheckMasterKubeconfigAccess(ctx, master); err != nil {
+		return obj
+	}
+	klog.V(2).Infof("proxy cluster %s: upgrade child kubeconfig to master %s", obj.Name, master.Name)
+	return master
 }
 
 // findUserAuthorizedChild 查找用户在指定主集群下的授权子集群（PermissionId!=0 且 OwnerReference=master）。
