@@ -769,7 +769,8 @@ func (c *cluster) WatchPodLog(ctx context.Context, cluster string, namespace str
 			return fmt.Errorf("invalid pod log sinceTime: %w", parseErr)
 		}
 		logOptions.SinceTime = &metav1.Time{Time: parsedSinceTime}
-	} else {
+	}
+	if tailLine > 0 {
 		logOptions.TailLines = &tailLine
 	}
 
