@@ -124,7 +124,7 @@ func (p *proxyRouter) externalProxyHandler(c *gin.Context) {
 		httputils.SetFailed(c, resp, err)
 		return
 	}
-	datasource, err := p.resolveProxyDatasource(c)
+	datasource, err := p.resolveProxyDatasource(c, "")
 	if err != nil {
 		httputils.SetFailed(c, resp, err)
 		return

@@ -49,11 +49,21 @@ type GetOption func(*getOptions)
 
 type getOptions struct {
 	redact bool
+	// proxyCluster 非空表示集群代理代答场景（/pixiu/proxy/{cluster}/.../services/.../proxy）：
+	// 跳过数据源级资源校验，改为校验数据源归属集群，见 Get 内注释。
+	proxyCluster string
 }
 
 func WithCredentials() GetOption {
 	return func(options *getOptions) {
 		options.redact = false
+	}
+}
+
+// WithProxyCluster 声明本次 Get 来自集群代理路径，仅用于按被代理集群解析数据源凭证。
+func WithProxyCluster(clusterName string) GetOption {
+	return func(options *getOptions) {
+		options.proxyCluster = clusterName
 	}
 }
 
@@ -416,7 +426,20 @@ func (c *controller) Get(ctx context.Context, datasourceId int64, options ...Get
 	if object == nil {
 		return nil, apierrors.NewError(fmt.Errorf("datasource not found"), http.StatusNotFound)
 	}
-	if err = controllerutil.CheckResourceAccess(ctx, c.factory, object.UserId, types.ResourceTypeDatasource, datasourceId); err != nil {
+	if getOptions.proxyCluster != "" {
+		// 集群代理代答：调用方已经 AuthorizeClusterAccessByName 完成被代理集群的访问鉴权
+		// （主集群名访问时回落到授权子集群 scoped kubeconfig，不会放行 admin 凭证）。
+		// 数据源在此仅用于向上游注入凭证，且路由层已通过 validateInternalDatasourceTarget
+		// 将数据源地址与请求目标 Service/namespace/port 强绑定；若再套数据源级 owner 校验，
+		// 仅有集群级权限的被授权人（数据源 owner 是主集群管理员）会 403，导致监控指标全部无数据。
+		// 这里只放行「内部数据源且归属被代理集群（或其主集群）」，防止跨集群挪用数据源凭证。
+		if object.External || !c.belongsToProxyCluster(ctx, object.ClusterName, getOptions.proxyCluster) {
+			return nil, apierrors.NewError(
+				fmt.Errorf("datasource %d does not belong to cluster %s", datasourceId, getOptions.proxyCluster),
+				http.StatusForbidden,
+			)
+		}
+	} else if err = controllerutil.CheckResourceAccess(ctx, c.factory, object.UserId, types.ResourceTypeDatasource, datasourceId); err != nil {
 		return nil, err
 	}
 	ds, err := modelToTypeWithRedaction(object, getOptions.redact)
@@ -514,6 +537,28 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 	pageResult.Items = items
 
 	return pageResult, nil
+}
+
+// belongsToProxyCluster 判断（内部）数据源是否归属被代理集群：
+// 直接同名放行；被代理名是授权子集群时，回落到其主集群名比较（监控数据源挂在主集群名下）。
+func (c *controller) belongsToProxyCluster(ctx context.Context, datasourceCluster, proxyCluster string) bool {
+	if datasourceCluster == proxyCluster {
+		return true
+	}
+	child, err := c.factory.Cluster().GetBy(ctx, db.WithName(proxyCluster))
+	if err != nil {
+		klog.Errorf("failed to get cluster %s for datasource proxy check: %v", proxyCluster, err)
+		return false
+	}
+	if child == nil || child.OwnerReference == 0 {
+		return false
+	}
+	master, err := c.factory.Cluster().Get(ctx, child.OwnerReference)
+	if err != nil {
+		klog.Errorf("failed to get master cluster(%d) for datasource proxy check: %v", child.OwnerReference, err)
+		return false
+	}
+	return master != nil && master.Name == datasourceCluster
 }
 
 func modelToTypeWithRedaction(object *model.Datasource, redact bool) (*types.Datasource, error) {
