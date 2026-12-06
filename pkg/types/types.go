@@ -34,6 +34,24 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
+// SQLBackupSummary SQL 文件备份结果摘要
+type SQLBackupSummary struct {
+	GeneratedAt string `json:"generated_at"`
+	TableNum    int    `json:"table_num"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Truncated   bool   `json:"truncated"`
+	Preview     string `json:"preview"`
+}
+
+// TableMetadataOptions 轻量表元数据查询参数
+type TableMetadataOptions struct {
+	Metadata string `form:"metadata" binding:"required,oneof=tableNames columnNames"`
+	Table    string `form:"table"`
+	Keyword  string `form:"keyword"`
+	Match    string `form:"match" binding:"omitempty,oneof=contains prefix exact"`
+	Limit    int    `form:"limit" binding:"omitempty,min=1,max=100"`
+}
+
 // 资源类型（scope 授权维度）
 const (
 	ResourceTypePlan         = "plan"
@@ -376,6 +394,8 @@ type LogSourceConfig struct {
 	URL      string `json:"url,omitempty"`
 	UserName string `json:"user_name,omitempty"`
 	Password string `json:"password,omitempty"`
+	// TLSSkipVerify 跳过上游 TLS 证书校验（自签或内网 CA 场景由用户显式开启）
+	TLSSkipVerify bool `json:"tls_skip_verify,omitempty"`
 }
 
 type AlertSourceConfig struct {
@@ -383,6 +403,8 @@ type AlertSourceConfig struct {
 
 	UserName string `json:"user_name,omitempty"`
 	Password string `json:"password,omitempty"`
+	// TLSSkipVerify 跳过上游 TLS 证书校验（自签或内网 CA 场景由用户显式开启）
+	TLSSkipVerify bool `json:"tls_skip_verify,omitempty"`
 }
 
 // Redis 部署模式
@@ -401,6 +423,8 @@ type RedisSourceConfig struct {
 	Password         string   `json:"password,omitempty"`          // 数据节点密码
 	SentinelPassword string   `json:"sentinel_password,omitempty"` // 哨兵节点密码（仅 sentinel）
 	DB               int      `json:"db,omitempty"`                // DB 编号（cluster 固定 0）
+	TLS              bool     `json:"tls,omitempty"`               // 是否启用 TLS 加密（公有云「传输中加密」必须开启）
+	TLSSkipVerify    bool     `json:"tls_skip_verify,omitempty"`   // 跳过服务端证书校验（自签/内网 CA 场景）
 }
 
 // NormalizeMode 归一化部署模式，未知/空值按 standalone 处理
@@ -417,12 +441,19 @@ func (r *RedisSourceConfig) NormalizeMode() string {
 
 // DisplayAddress 用于日志/探测结果展示的连接摘要
 func (r *RedisSourceConfig) DisplayAddress() string {
+	suffix := ""
+	if r.TLS {
+		suffix = "+tls"
+	}
 	switch r.NormalizeMode() {
 	case RedisModeSentinel:
-		return fmt.Sprintf("sentinel://%s@%s", r.MasterName, strings.Join(r.Addresses, ","))
+		return fmt.Sprintf("sentinel%s://%s@%s", suffix, r.MasterName, strings.Join(r.Addresses, ","))
 	case RedisModeCluster:
-		return "cluster://" + strings.Join(r.Addresses, ",")
+		return fmt.Sprintf("cluster%s://%s", suffix, strings.Join(r.Addresses, ","))
 	default:
+		if r.TLS {
+			return "rediss://" + r.Address
+		}
 		return r.Address
 	}
 }
@@ -791,6 +822,15 @@ type Audit struct {
 	Cluster           string                     `json:"cluster"`            // K8s 集群名
 	ResourceName      string                     `json:"resource_name"`      // 资源名称
 	ResourceNamespace string                     `json:"resource_namespace"` // 资源命名空间
+	RequestId         string                     `json:"request_id"`
+	OperatorId        int64                      `json:"operator_id"`
+	OperatorName      string                     `json:"operator_name"`
+	ResourceId        int64                      `json:"resource_id"`
+	Operation         string                     `json:"operation"`
+	ResourceKind      string                     `json:"resource_kind"`
+	Detail            string                     `json:"detail"`
+	ResourceAlias     string                     `json:"resource_alias"`
+	ClusterAlias      string                     `json:"cluster_alias"`
 }
 
 type AuthType string
@@ -802,8 +842,8 @@ const (
 )
 
 const (
-	// PodFileMaxBytes 单次 pod 文件传输（上传/下载）负载大小上限。
-	PodFileMaxBytes int64 = 100 * 1024 * 1024 // 100MiB
+	// PodFileMaxBytes 单次 Pod 文件上传、下载的负载大小上限。
+	PodFileMaxBytes int64 = 1025 * 1024 * 1024 // 1025MiB
 )
 
 const (
@@ -1001,6 +1041,8 @@ type CustomMeta struct {
 	ObjectType string `form:"object_type" json:"object_type"`
 	StartTime  string `form:"start_time" json:"start_time"`
 	EndTime    string `form:"end_time" json:"end_time"`
+	Module     string `form:"module" json:"module"`
+	Operation  string `form:"operation" json:"operation"`
 
 	// agent
 	AgentStatus *model.AgentStatus `form:"agent_status" json:"agent_status"`

@@ -769,7 +769,8 @@ func (c *cluster) WatchPodLog(ctx context.Context, cluster string, namespace str
 			return fmt.Errorf("invalid pod log sinceTime: %w", parseErr)
 		}
 		logOptions.SinceTime = &metav1.Time{Time: parsedSinceTime}
-	} else {
+	}
+	if tailLine > 0 {
 		logOptions.TailLines = &tailLine
 	}
 
@@ -863,7 +864,7 @@ func (c *cluster) ReRunJob(ctx context.Context, cluster string, namespace string
 		break
 	}
 	if jobErr != nil {
-		return fmt.Errorf("failed to rerun job(%s) %v", jobName, err)
+		return fmt.Errorf("failed to rerun job(%s) %v", jobName, jobErr)
 	}
 
 	return nil

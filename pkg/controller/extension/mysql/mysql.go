@@ -22,6 +22,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -69,7 +70,10 @@ type Interface interface {
 	PingAdhoc(ctx context.Context, datasourceId int64, cfg *types.MySQLSourceConfig) (*types.MySQLPing, error)
 	Info(ctx context.Context, datasourceId int64) (*types.MySQLServerInfo, error)
 	ListDatabases(ctx context.Context, datasourceId int64) ([]types.MySQLDatabase, error)
+	ListDatabaseNames(ctx context.Context, datasourceId int64) ([]string, error)
 	ListTables(ctx context.Context, datasourceId int64, database string) ([]types.MySQLTable, error)
+	ListTableMetadata(ctx context.Context, datasourceId int64, database string, opts types.TableMetadataOptions) ([]string, error)
+	ListTablePage(ctx context.Context, datasourceId int64, database string, opts types.MySQLTablePageOptions) (*types.MySQLTablePage, error)
 	GetTableDetail(ctx context.Context, datasourceId int64, database, table string) (*types.MySQLTableDetail, error)
 	// ExecuteSQL SQL 控制台：读语句放行，写语句仅管理员可执行
 	ExecuteSQL(ctx context.Context, datasourceId int64, req *types.MySQLQueryRequest) (*types.MySQLQueryResult, error)
@@ -85,9 +89,10 @@ type Interface interface {
 	ListSessions(ctx context.Context, datasourceId int64) ([]types.MySQLSession, error)
 	// KillSession 终止会话，仅管理员可调用
 	KillSession(ctx context.Context, datasourceId int64, id int64) error
-	ListSlowQueries(ctx context.Context, datasourceId, page, pageSize int64) (*types.MySQLSlowQueryList, error)
+	ListSlowQueries(ctx context.Context, datasourceId int64, opts types.MySQLSlowQueryOptions) (*types.MySQLSlowQueryList, error)
 	// Backup 生成库/表的 SQL 文本备份，仅管理员可调用
 	Backup(ctx context.Context, datasourceId int64, req *types.MySQLBackupRequest) (*types.MySQLBackupResult, error)
+	WriteBackup(ctx context.Context, datasourceId int64, req *types.MySQLBackupRequest, dst io.Writer) (*types.SQLBackupSummary, error)
 	// ExportTableStreaming 流式导出表数据为 CSV，需要 gin.Context 以便直接写入响应体；仅管理员可调用
 	ExportTableStreaming(c *gin.Context, datasourceId int64, req *types.MySQLTableExportRequest) error
 }
@@ -496,6 +501,34 @@ func (c *controller) Info(ctx context.Context, datasourceId int64) (*types.MySQL
 	return info, nil
 }
 
+func (c *controller) ListDatabaseNames(ctx context.Context, datasourceId int64) ([]string, error) {
+	db, _, err := c.connFor(ctx, datasourceId)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := opContext(ctx)
+	defer cancel()
+
+	rows, err := db.QueryContext(ctx, `SELECT SCHEMA_NAME FROM information_schema.SCHEMATA
+WHERE SCHEMA_NAME NOT IN (`+systemDatabases+`) ORDER BY SCHEMA_NAME`)
+	if err != nil {
+		return nil, wrapMySQLErr(err)
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, wrapMySQLErr(err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrapMySQLErr(err)
+	}
+	return names, nil
+}
+
 // ListDatabases 用户库列表（含字符集、体积、表数），排除系统库
 func (c *controller) ListDatabases(ctx context.Context, datasourceId int64) ([]types.MySQLDatabase, error) {
 	dbConn, _, err := c.connFor(ctx, datasourceId)
@@ -513,7 +546,7 @@ FROM information_schema.SCHEMATA s
 LEFT JOIN (
     SELECT TABLE_SCHEMA, SUM(DATA_LENGTH + INDEX_LENGTH) AS size_bytes, COUNT(*) AS table_num
     FROM information_schema.TABLES
-    WHERE TABLE_SCHEMA NOT IN (`+systemDatabases+`)
+    WHERE TABLE_SCHEMA NOT IN (`+systemDatabases+`)`+mysqlBaseTableFilter+`
     GROUP BY TABLE_SCHEMA
 ) t ON t.TABLE_SCHEMA = s.SCHEMA_NAME
 WHERE s.SCHEMA_NAME NOT IN (`+systemDatabases+`)
@@ -549,12 +582,20 @@ func (c *controller) ListTables(ctx context.Context, datasourceId int64, databas
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
-	rows, err := dbConn.QueryContext(ctx, `
+	return queryMySQLTables(ctx, dbConn, mysqlTableSelect+` WHERE TABLE_SCHEMA = ?`+mysqlBaseTableFilter+` ORDER BY TABLE_NAME`, database)
+}
+
+// mysqlBaseTableFilter 只取基表：视图在「视图」菜单单独管理，
+// 混进表列表会被当作基表处理（SHOW CREATE TABLE / SHOW INDEX 均对视图报错）
+const mysqlBaseTableFilter = ` AND TABLE_TYPE = 'BASE TABLE'`
+
+const mysqlTableSelect = `
 SELECT TABLE_NAME, IFNULL(ENGINE, ''), IFNULL(TABLE_ROWS, 0),
        IFNULL(DATA_LENGTH + INDEX_LENGTH, 0), CREATE_TIME, IFNULL(TABLE_COMMENT, '')
-FROM information_schema.TABLES
-WHERE TABLE_SCHEMA = ?
-ORDER BY TABLE_NAME`, database)
+FROM information_schema.TABLES`
+
+func queryMySQLTables(ctx context.Context, db *sql.DB, query string, args ...any) ([]types.MySQLTable, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, wrapMySQLErr(err)
 	}
@@ -595,12 +636,20 @@ func (c *controller) GetTableDetail(ctx context.Context, datasourceId int64, dat
 
 	detail := &types.MySQLTableDetail{Name: table}
 
-	// SHOW CREATE TABLE（标识符经 quoteIdent 转义，不可参数化）
-	var tableName, ddl string
-	if err := dbConn.QueryRowContext(ctx,
-		"SHOW CREATE TABLE "+quoteIdent(database)+"."+quoteIdent(table)).
-		Scan(&tableName, &ddl); err != nil {
-		return nil, wrapMySQLErr(err)
+	// 视图与基表的 SHOW CREATE 结果集列数不同（视图 4 列 / 基表 2 列），
+	// 且视图没有索引（SHOW INDEX 报 1347），需按对象类型分开处理
+	isView := strings.Contains(strings.ToUpper(mysqlObjectType(ctx, dbConn, database, table)), "VIEW")
+	showStmt := "SHOW CREATE TABLE "
+	if isView {
+		showStmt = "SHOW CREATE VIEW "
+	}
+	ddl, err := showCreateText(ctx, dbConn, showStmt+quoteIdent(database)+"."+quoteIdent(table))
+	if err != nil {
+		if !isView {
+			return nil, wrapMySQLErr(err)
+		}
+		// 缺少 SHOW VIEW 权限时降级为 information_schema 定义，避免表详情整体失败
+		ddl = mysqlViewDefinition(ctx, dbConn, database, table)
 	}
 	detail.DDL = ddl
 
@@ -639,7 +688,74 @@ ORDER BY ORDINAL_POSITION`, database, table)
 		return nil, wrapMySQLErr(err)
 	}
 
-	// 索引（SHOW INDEX 结果按索引名聚合）
+	// 索引：视图没有索引且 SHOW INDEX 会报 1347，直接返回空列表
+	indexes := make([]types.MySQLIndex, 0)
+	if !isView {
+		if indexes, err = queryMySQLIndexes(ctx, dbConn, database, table); err != nil {
+			return nil, err
+		}
+	}
+	detail.Indexes = indexes
+	return detail, nil
+}
+
+// mysqlObjectType 返回表对象类型（BASE TABLE / VIEW / SYSTEM VIEW），查询失败时返回空串按基表处理
+func mysqlObjectType(ctx context.Context, db *sql.DB, database, table string) string {
+	var tableType string
+	if err := db.QueryRowContext(ctx,
+		"SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+		database, table).Scan(&tableType); err != nil {
+		return ""
+	}
+	return tableType
+}
+
+// showCreateText 执行 SHOW CREATE TABLE/VIEW 并取第二列（DDL 文本）。
+// 视图结果集为 4 列、基表为 2 列，按实际列数动态扫描以兼容两者
+func showCreateText(ctx context.Context, db *sql.DB, stmt string) (string, error) {
+	rows, err := db.QueryContext(ctx, stmt)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return "", err
+	}
+	if len(columns) < 2 || !rows.Next() {
+		return "", nil
+	}
+	values := make([]any, len(columns))
+	ptrs := make([]any, len(columns))
+	for i := range values {
+		ptrs[i] = &values[i]
+	}
+	if err := rows.Scan(ptrs...); err != nil {
+		return "", err
+	}
+	switch v := values[1].(type) {
+	case []byte:
+		return string(v), nil
+	case string:
+		return v, nil
+	}
+	return "", nil
+}
+
+// mysqlViewDefinition 从 information_schema.VIEWS 拼出视图定义，失败时返回空串
+func mysqlViewDefinition(ctx context.Context, db *sql.DB, database, table string) string {
+	var definition string
+	if err := db.QueryRowContext(ctx,
+		"SELECT IFNULL(VIEW_DEFINITION, '') FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+		database, table).Scan(&definition); err != nil || definition == "" {
+		return ""
+	}
+	return "CREATE VIEW " + quoteIdent(table) + " AS " + definition
+}
+
+// queryMySQLIndexes 查询表索引（SHOW INDEX 结果按索引名聚合）
+func queryMySQLIndexes(ctx context.Context, dbConn *sql.DB, database, table string) ([]types.MySQLIndex, error) {
 	idxRows, err := dbConn.QueryContext(ctx,
 		"SHOW INDEX FROM "+quoteIdent(database)+"."+quoteIdent(table))
 	if err != nil {
@@ -700,8 +816,7 @@ ORDER BY ORDINAL_POSITION`, database, table)
 	if err := idxRows.Err(); err != nil {
 		return nil, wrapMySQLErr(err)
 	}
-	detail.Indexes = indexes
-	return detail, nil
+	return indexes, nil
 }
 
 func wrapRowsErr(err error) error {

@@ -124,6 +124,8 @@ type InstallReleaseRequest struct {
 type UpgradeChartRequest struct {
 	Version string                 `json:"version" binding:"required"`
 	Values  map[string]interface{} `json:"values"`
+	// ChartId 显式指定目标 Chart（例如升级时上传本地 Chart 后使用）；为 0 时沿用记账 Chart。
+	ChartId int64 `json:"chart_id"`
 }
 
 // RollbackChartRequest 回滚已安装 release 请求。
@@ -143,6 +145,9 @@ type InstallInfo struct {
 	Values      string `json:"values"`
 	// Status 集群内 helm release 的真实状态（running / deployed / failed 等）
 	Status string `json:"status"`
+	// Updated 集群内 helm release 的最近更新时间（等价 helm list 的 UPDATED；外部/平台 release 均返回）。
+	// 集群不可达回退 DB 记账时为空，前端回退 gmt_modified。
+	Updated string `json:"updated"`
 	// DeployStatus 平台侧部署生命周期：pending / installing / success / failed
 	DeployStatus string `json:"deploy_status"`
 	// PendingOp 待执行/正在执行的操作类型：install / upgrade / rollback / uninstall
@@ -151,6 +156,8 @@ type InstallInfo struct {
 	Message string `json:"message"`
 	// Managed 是否平台记账（appstore 安装的 release 为 true；集群内外部 release 只读，为 false）
 	Managed bool `json:"managed"`
+	// ChartInCatalog 是否存在可用的同名 Chart（外部 release 用于判定能否升级；平台记账通常为 true）
+	ChartInCatalog bool `json:"chart_in_catalog"`
 	// Stale 数据是否来自 DB 回退（集群不可达/超时），此时 Status 等实时信息可能过期
 	Stale bool `json:"stale"`
 	// TargetRevision 回滚目标 revision
