@@ -673,7 +673,7 @@ func (c *controller) History(ctx context.Context, clusterName, namespace, name s
 			Version:     rel.Version,
 			Status:      string(rel.Info.Status),
 			Description: rel.Info.Description,
-			Updated:     rel.Info.LastDeployed.Format("2006-01-02 15:04:05"),
+			Updated:     rel.Info.LastDeployed.Format(time.RFC3339Nano),
 		}
 		if rel.Chart != nil && rel.Chart.Metadata != nil {
 			item.Chart = fmt.Sprintf("%s-%s", rel.Chart.Metadata.Name, rel.Chart.Metadata.Version)
@@ -734,7 +734,7 @@ func helmUpdatedAt(rel *release.Release) string {
 	if rel == nil || rel.Info == nil || rel.Info.LastDeployed.IsZero() {
 		return ""
 	}
-	return rel.Info.LastDeployed.Format("2006-01-02 15:04:05")
+	return rel.Info.LastDeployed.Format(time.RFC3339Nano)
 }
 
 // externalInstallInfo 由集群内实时 release 构造「外部 release」信息（非平台记账，只读，Managed=false）。
