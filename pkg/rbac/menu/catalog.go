@@ -63,6 +63,20 @@ func Catalog() []Definition {
 		// 数据源独立为顶级菜单，与「监控告警」同级；菜单码保持不变，兼容既有 role_menus 绑定
 		{Code: "monitor.datasource", Title: "数据源", Path: "/datasource", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/datasources"}},
 
+		// DevOps：构建编排 + Tekton 资源只读列表子菜单（列表数据经通用 kube 代理直连集群，仅管理员可见）
+		{Code: "devops", Title: "DevOps", Path: "/devops", Kind: KindDirectory},
+		{Code: "devops.pipelines", ParentCode: "devops", Title: "Pipelines", Path: "/devops/pipelines", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.pipelineruns", ParentCode: "devops", Title: "PipelineRuns", Path: "/devops/pipelineruns", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.pipelineresources", ParentCode: "devops", Title: "PipelineResources", Path: "/devops/pipelineresources", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.tasks", ParentCode: "devops", Title: "Tasks", Path: "/devops/tasks", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.clustertasks", ParentCode: "devops", Title: "ClusterTasks", Path: "/devops/clustertasks", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.taskruns", ParentCode: "devops", Title: "TaskRuns", Path: "/devops/taskruns", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.conditions", ParentCode: "devops", Title: "Conditions", Path: "/devops/conditions", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.eventlisteners", ParentCode: "devops", Title: "EventListeners", Path: "/devops/eventlisteners", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.triggerbindings", ParentCode: "devops", Title: "TriggerBindings", Path: "/devops/triggerbindings", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.clustertriggerbindings", ParentCode: "devops", Title: "ClusterTriggerBindings", Path: "/devops/clustertriggerbindings", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.triggertemplates", ParentCode: "devops", Title: "TriggerTemplates", Path: "/devops/triggertemplates", Kind: KindMenu, AdminOnly: true},
+
 		{Code: "ai", Title: "智能助手", Path: "/ai", Kind: KindDirectory},
 		{Code: "ai.account", ParentCode: "ai", Title: "AI 账号", Path: "/ai/ai-account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/assistant/accounts"}},
 
