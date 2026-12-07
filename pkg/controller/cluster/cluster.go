@@ -51,7 +51,6 @@ import (
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
-	"github.com/caoyingjunz/pixiu/pkg/kubernetes/deploymenthistory"
 	"github.com/caoyingjunz/pixiu/pkg/tunnel"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 	"github.com/caoyingjunz/pixiu/pkg/util"
@@ -64,7 +63,6 @@ type ClusterGetter interface {
 }
 
 type Interface interface {
-	DeleteDeploymentRevision(ctx context.Context, cluster, namespace, deployment, replicaSet string, req deploymenthistory.DeleteRequest) error
 	Create(ctx context.Context, req *types.CreateClusterRequest) (*model.Cluster, error)
 	Update(ctx context.Context, cid int64, req *types.UpdateClusterRequest) error
 	Delete(ctx context.Context, cid int64, skipCheck bool) error
