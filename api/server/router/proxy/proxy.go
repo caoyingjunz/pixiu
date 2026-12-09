@@ -90,7 +90,7 @@ func (p *proxyRouter) proxyHandler(c *gin.Context) {
 		return
 	}
 
-	datasource, err := p.resolveProxyDatasource(c)
+	datasource, err := p.resolveProxyDatasource(c, name)
 	if err != nil {
 		httputils.SetFailed(c, resp, err)
 		return
