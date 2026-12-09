@@ -115,6 +115,9 @@ func isAuditNoise(path, fullPath string) bool {
 
 // detectObjectTypeFromPath 按路径前缀推断资源类型，未命中返回空串交由上层兜底。
 func detectObjectTypeFromPath(path string) model.ObjectType {
+	if strings.HasPrefix(path, "/pixiu/access") {
+		return model.ObjectAccess
+	}
 	if strings.HasPrefix(path, "/pixiu/backup") {
 		return model.ObjectBackup
 	}

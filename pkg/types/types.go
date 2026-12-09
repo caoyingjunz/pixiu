@@ -1317,3 +1317,36 @@ type AgentJobResultRequest struct {
 	Message string `json:"message"`
 	Result  string `json:"result"` // 如 kubeconfig base64
 }
+
+// AccessResponse 创建 API 密钥响应（明文 SecretKey 仅在创建时返回一次）。
+type AccessResponse struct {
+	AccessKey string `json:"access_key"`
+	SecretKey string `json:"secret_key"`
+}
+
+// AccessSecretResponse 查看 API 密钥 SecretKey 响应（明文）。
+type AccessSecretResponse struct {
+	SecretKey string `json:"secret_key"`
+}
+
+// AccessBatchFailure 批量删除 API 密钥的失败明细（key 为 access_key）。
+type AccessBatchFailure struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+}
+
+// AccessBatchDeleteResult 批量删除 API 密钥结果；三个切片保证非 nil。
+type AccessBatchDeleteResult struct {
+	Succeeded []string             `json:"succeeded"`
+	Failed    []AccessBatchFailure `json:"failed"`
+	Skipped   []string             `json:"skipped"`
+}
+
+// NewAccessBatchDeleteResult 构造批量删除结果，初始化非 nil 切片。
+func NewAccessBatchDeleteResult() *AccessBatchDeleteResult {
+	return &AccessBatchDeleteResult{
+		Succeeded: []string{},
+		Failed:    []AccessBatchFailure{},
+		Skipped:   []string{},
+	}
+}

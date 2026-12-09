@@ -136,6 +136,10 @@ type DefaultOptions struct {
 	Mode   Mode   `yaml:"mode"`
 	Listen int    `yaml:"listen"`
 	JWTKey string `yaml:"jwt_key"`
+	// EncryptKey 敏感字段（API 密钥 SecretKey 等）加密密钥。
+	// 未配置时回退 sha256("pixiu-access-key:"+jwt_key) 派生，保证任何配置下都加密落库；
+	// 生产环境建议显式配置强随机值。
+	EncryptKey string `yaml:"encrypt_key"`
 	// CloudShell/工具容器镜像
 	Toolbox string `yaml:"toolbox"`
 

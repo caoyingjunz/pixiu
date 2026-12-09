@@ -45,6 +45,12 @@ const (
 	pathAuditsExport = "/pixiu/audits/export"
 	pathProxy        = "/pixiu/proxy/:clusterName/*act"
 	pathExternal     = "/pixiu/external/*act"
+
+	// API 密钥管理入口（归属校验与 Root/Admin 校验在 controller 完成）
+	pathAccess            = "/pixiu/access"
+	pathAccessSecret      = "/pixiu/access/:accessKey/secret"
+	pathAccessDetail      = "/pixiu/access/:accessKey"
+	pathAccessBatchDelete = "/pixiu/access/batch/delete"
 )
 
 // Classify 根据角色与请求路由模板分类决策（不含 DB 查询）。
@@ -66,6 +72,15 @@ func Classify(roleId int64, method, fullPath string) Decision {
 		return Allow
 	}
 	if method == http.MethodGet && fullPath == pathAuditsRecent {
+		return Allow
+	}
+	// API 密钥管理：所有登录用户可进入管理页，普通用户仅本人、批量删除仅 Root/Admin，
+	// 具体归属与管理员校验由 controller 完成（无需 role_apis 授权即可使用）
+	if fullPath == pathAccess ||
+		(method == http.MethodPost && fullPath == pathAccessSecret) ||
+		(method == http.MethodPost && fullPath == pathAccessBatchDelete) ||
+		(method == http.MethodPut && fullPath == pathAccessDetail) ||
+		(method == http.MethodDelete && fullPath == pathAccessDetail) {
 		return Allow
 	}
 	if fullPath == pathProxy || fullPath == pathExternal {

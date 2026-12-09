@@ -81,6 +81,7 @@ func Catalog() []Definition {
 		{Code: "system.role", ParentCode: "system", Title: "角色", Path: "/system/role", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/roles"}},
 		{Code: "system.permission", ParentCode: "system", Title: "授权", Path: "/system/permission", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/clusters/permissions"}},
 		{Code: "system.audit", ParentCode: "system", Title: "审计", Path: "/system/audit", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/audits"}},
+		{Code: "system.api-key", ParentCode: "system", Title: "API密钥", Path: "/system/api-key", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/access"}},
 		{Code: "system.user-center", ParentCode: "system", Title: "个人中心", Path: "/system/user-center", Kind: KindMenu, Public: true},
 
 		{Code: "system-mgr", Title: "系统管理", Path: "/system-mgr", Kind: KindDirectory},

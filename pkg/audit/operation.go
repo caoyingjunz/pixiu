@@ -58,6 +58,7 @@ var resourceKinds = map[model.ObjectType]string{
 	model.ObjectCluster:        "Cluster",
 	model.ObjectDatasource:     "Datasource",
 	model.ObjectUser:           "User",
+	model.ObjectAccess:         "AccessKey",
 	model.ObjectAuth:           "Auth",
 	model.ObjectTenant:         "Tenant",
 	model.ObjectApp:            "App",

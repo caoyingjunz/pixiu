@@ -27,6 +27,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	auditlog "github.com/caoyingjunz/pixiu/pkg/audit"
@@ -165,6 +166,10 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 
 	if err := o.ComponentConfig.Valid(); err != nil {
 		return err
+	}
+
+	if len(o.ComponentConfig.Default.EncryptKey) == 0 {
+		klog.Warningf("未配置 encrypt_key，API 密钥 SecretKey 将使用基于 jwt_key 派生的回退密钥加密；生产环境建议显式配置强随机 encrypt_key")
 	}
 
 	// 登记宿主容器运行时配置（懒加载：启动不连接 CRI socket，

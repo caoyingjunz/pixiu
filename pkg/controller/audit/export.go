@@ -87,6 +87,7 @@ var auditObjectTypeLabel = map[string]string{
 	"storage":         "对象存储",
 	"datasources":     "数据源",
 	"users":           "用户",
+	"access":          "API密钥",
 	"tenants":         "租户",
 	"auth":            "认证",
 	"apps":            "应用商店",

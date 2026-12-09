@@ -21,6 +21,7 @@ type ObjectType string
 
 const (
 	ObjectUser           ObjectType = "users"
+	ObjectAccess         ObjectType = "access"
 	ObjectCluster        ObjectType = "clusters"
 	ObjectTenant         ObjectType = "tenants"
 	ObjectPlan           ObjectType = "plans"
@@ -60,6 +61,7 @@ func (o ObjectType) IsDatasource() bool {
 
 var ObjectTypeMap = map[ObjectType]struct{}{
 	ObjectUser:           {},
+	ObjectAccess:         {},
 	ObjectCluster:        {},
 	ObjectTenant:         {},
 	ObjectPlan:           {},
