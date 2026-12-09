@@ -140,13 +140,12 @@ func (a *accessController) Create(ctx context.Context, req *types.CreateAccessRe
 	}
 
 	object := &model.Access{
-		UserId:          target.Id,
-		UserName:        target.Name,
-		AccessKey:       ak,
-		SecretKey:       encrypted,
-		SecretEncrypted: true,
-		Disabled:        false,
-		ExpireTime:      req.ExpireTime,
+		UserId:     target.Id,
+		UserName:   target.Name,
+		AccessKey:  ak,
+		SecretKey:  encrypted,
+		Disabled:   false,
+		ExpireTime: req.ExpireTime,
 	}
 	if _, err = a.factory.Access().Create(ctx, object); err != nil {
 		klog.Errorf("failed to create access key: %v", err)
@@ -245,11 +244,6 @@ func (a *accessController) ViewSecret(ctx context.Context, accessKey string, req
 	}
 	if err = pixiuutil.ValidateUserPassword(current.Password, req.Password); err != nil {
 		return nil, errors.ErrInvalidPassword
-	}
-
-	// 兼容人工导入的明文存量数据
-	if !object.SecretEncrypted {
-		return &types.AccessSecretResponse{SecretKey: object.SecretKey}, nil
 	}
 
 	plaintext, err := encryptutil.Decrypt(object.SecretKey, a.encryptKey())

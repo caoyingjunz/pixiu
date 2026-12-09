@@ -36,8 +36,6 @@ type Access struct {
 
 	AccessKey string `gorm:"column:access_key;type:varchar(255);uniqueIndex:uk_access_key" json:"access_key"`
 	SecretKey string `gorm:"column:secret_key;type:text" json:"-"`
-	// SecretEncrypted 标记 SecretKey 是否为密文（兼容人工导入的明文存量数据）。
-	SecretEncrypted bool `gorm:"column:secret_encrypted;not null;default:false" json:"-"`
 
 	Disabled   bool       `gorm:"column:disabled;not null;default:false" json:"disabled"`
 	ExpireTime *time.Time `gorm:"column:expire_time;type:datetime" json:"expire_time"`
