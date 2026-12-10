@@ -163,6 +163,9 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	if len(o.ComponentConfig.Default.AdminPassword) == 0 {
 		o.ComponentConfig.Default.AdminPassword = defaultAdminPassword
 	}
+	if o.ComponentConfig.AKSK.ClockSkewSeconds <= 0 {
+		o.ComponentConfig.AKSK.ClockSkewSeconds = 300
+	}
 
 	if err := o.ComponentConfig.Valid(); err != nil {
 		return err

@@ -14,8 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package access 提供用户 API 密钥（AK/SK）的管理面 CRUD。
-// 本期 AK/SK 不参与 pixiu API 认证，仅做凭据管理与加密存储。
+// Package access 提供用户 API 密钥（AK/SK）的管理面 CRUD，以及基于 AK/SK 的请求签名认证。
+// AK/SK 已接入 pixiu API 认证：由 Authentication 中间件对携带 AK 头的请求验签后放行，
+// 权限口径与归属用户角色一致（走 ValidAccess），但禁止访问凭据管理 / 登录类接口。
 package access
 
 import (
@@ -33,6 +34,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 	pixiuutil "github.com/caoyingjunz/pixiu/pkg/util"
+	"github.com/caoyingjunz/pixiu/pkg/util/accesssign"
 	"github.com/caoyingjunz/pixiu/pkg/util/encryptutil"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
@@ -54,6 +56,12 @@ type Interface interface {
 	Update(ctx context.Context, accessKey string, req *types.UpdateAccessRequest) error
 	Delete(ctx context.Context, accessKey string) error
 	BatchDelete(ctx context.Context, req *types.BatchDeleteAccessRequest) (*types.AccessBatchDeleteResult, error)
+
+	// VerifySignature 校验 AK/SK 请求签名，成功返回密钥对象与归属用户。
+	// 错误均为 api/server/errors.Error：密钥无效/禁用/过期/验签失败为 401，用户禁用为 403，内部错误为 500。
+	VerifySignature(ctx context.Context, accessKey, canonical, signature string) (*model.Access, *model.User, error)
+	// TouchLastUsed 更新密钥最近使用时间，失败仅记录日志。
+	TouchLastUsed(ctx context.Context, accessKey string)
 }
 
 type accessController struct {
@@ -412,4 +420,52 @@ func (a *accessController) BatchDelete(ctx context.Context, req *types.BatchDele
 	}
 
 	return result, nil
+}
+
+// VerifySignature 校验 AK/SK 请求签名并返回密钥对象与归属用户。
+func (a *accessController) VerifySignature(ctx context.Context, accessKey, canonical, signature string) (*model.Access, *model.User, error) {
+	object, err := a.factory.Access().Get(ctx, accessKey)
+	if err != nil {
+		klog.Errorf("failed to get access key %s: %v", accessKey, err)
+		return nil, nil, errors.ErrServerInternal
+	}
+	if object == nil {
+		return nil, nil, errors.NewError(fmt.Errorf("无效的 AccessKey"), http.StatusUnauthorized)
+	}
+	if object.Disabled {
+		return nil, nil, errors.NewError(fmt.Errorf("API 密钥已被禁用"), http.StatusUnauthorized)
+	}
+	if accessExpired(object.ExpireTime, time.Now()) {
+		return nil, nil, errors.NewError(fmt.Errorf("API 密钥已过期"), http.StatusUnauthorized)
+	}
+
+	sk, err := encryptutil.Decrypt(object.SecretKey, a.encryptKey())
+	if err != nil {
+		klog.Errorf("failed to decrypt access key %s secret: %v", accessKey, err)
+		return nil, nil, errors.NewError(fmt.Errorf("解密 SecretKey 失败，请检查 encrypt_key 配置"), http.StatusInternalServerError)
+	}
+	if !accesssign.Verify(sk, canonical, signature) {
+		return nil, nil, errors.NewError(fmt.Errorf("签名校验失败"), http.StatusUnauthorized)
+	}
+
+	user, err := a.factory.User().Get(ctx, object.UserId)
+	if err != nil {
+		klog.Errorf("failed to get user %d for access key %s: %v", object.UserId, accessKey, err)
+		return nil, nil, errors.ErrServerInternal
+	}
+	if user == nil {
+		return nil, nil, errors.NewError(fmt.Errorf("无效的 AccessKey"), http.StatusUnauthorized)
+	}
+	if user.Status == model.UserStatusForbidden {
+		return nil, nil, errors.NewError(fmt.Errorf("用户已被禁用"), http.StatusForbidden)
+	}
+
+	return object, user, nil
+}
+
+// TouchLastUsed 更新密钥最近使用时间，失败仅记录日志（不影响主流程）。
+func (a *accessController) TouchLastUsed(ctx context.Context, accessKey string) {
+	if err := a.factory.Access().TouchLastUsed(ctx, accessKey, time.Now()); err != nil {
+		klog.Errorf("failed to touch last_used_at for access key %s: %v", accessKey, err)
+	}
 }

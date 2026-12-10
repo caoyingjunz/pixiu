@@ -37,6 +37,8 @@ type AccessInterface interface {
 	Delete(ctx context.Context, accessKey string) error
 	List(ctx context.Context, opts ...Options) ([]model.Access, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
+	// TouchLastUsed 仅更新最近使用时间，不触碰 gmt_modified / resource_version，避免与乐观锁更新冲突。
+	TouchLastUsed(ctx context.Context, accessKey string, at time.Time) error
 }
 
 type access struct {
@@ -111,4 +113,10 @@ func (a *access) Count(ctx context.Context, opts ...Options) (int64, error) {
 		return 0, err
 	}
 	return total, nil
+}
+
+func (a *access) TouchLastUsed(ctx context.Context, accessKey string, at time.Time) error {
+	return a.db.WithContext(ctx).Model(&model.Access{}).
+		Where("access_key = ?", accessKey).
+		UpdateColumn("last_used_at", at).Error
 }
