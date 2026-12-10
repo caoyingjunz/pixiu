@@ -50,7 +50,7 @@ var auditModuleTypes = map[string][]string{
 	"cluster":    {string(model.ObjectCluster), string(model.ObjectContainerProxy)},
 	"middleware": {string(model.ObjectMySQL), string(model.ObjectPostgres), string(model.ObjectRedis), string(model.ObjectStorage), string(model.ObjectNacos), string(model.ObjectES), string(model.ObjectRabbitMQ)},
 	"datasource": {string(model.ObjectDatasource)},
-	"identity":   {string(model.ObjectUser), string(model.ObjectTenant), string(model.ObjectAuth)},
+	"identity":   {string(model.ObjectUser), string(model.ObjectAccess), string(model.ObjectTenant), string(model.ObjectAuth)},
 	"app":        {string(model.ObjectApp)},
 	"backup":     {string(model.ObjectBackup)},
 }

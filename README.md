@@ -22,6 +22,7 @@ readonly / Pixiu123!
 - 工作负载管理：Deployment、Pod 等
 - 中间件管理：MySQL、PostgreSQL、Redis、Nacos、Elasticsearch
 - 界面操作随用户角色收敛（无权限则不展示 / 禁止相应操作）
+- API 密钥（AK/SK）管理：用户自助创建、禁用、删除，SecretKey 加密存储
 - 审计功能
 - 增强代理：DeployAgent / ClusterAgent 支持网络隔离环境
 - 简洁现代的 UI

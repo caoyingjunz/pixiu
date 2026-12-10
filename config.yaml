@@ -7,6 +7,9 @@ default:
 #  listen: 8091
   # jwt 签名的 key
   jwt_key: pixiu
+  # 敏感字段加密密钥（API 密钥 SecretKey 等）
+  # 未配置时回退基于 jwt_key 派生，保证密钥始终加密落库；生产环境建议显式配置强随机值
+#  encrypt_key: <strong-random-secret>
   # true: 同账号仅允许单人在线；false: 允许多人同时在线
   single_login: false
   # 自动创建指定模型的数据库表结构，不会更新已存在的数据库表
@@ -89,6 +92,13 @@ kube_gateway:
   max_expire_hours: 8760
   # kubeconfig 是否跳过 TLS 校验（自签证书时可 true）
   insecure_skip_tls_verify: true
+
+# AK/SK 请求签名认证
+aksk:
+  # 是否启用；未配置默认开启
+  enabled: true
+  # 签名时间窗（秒），默认 300
+  clock_skew_seconds: 300
 
 # 应用商店（Helm Chart）配置
 appstore:

@@ -17,6 +17,7 @@ limitations under the License.
 package db
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -365,6 +366,40 @@ func WithUser(userId int64) Options {
 		}
 
 		return tx.Where("user_id = ?", userId)
+	}
+}
+
+// WithAccessKey 按 access_key 精确过滤。
+func WithAccessKey(accessKey string) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if accessKey == "" {
+			return tx
+		}
+		return tx.Where("access_key = ?", accessKey)
+	}
+}
+
+// WithAccessKeyIn 按 access_key 列表过滤（批量操作）。
+func WithAccessKeyIn(accessKeys ...string) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if len(accessKeys) == 0 {
+			return tx
+		}
+		return tx.Where("access_key IN ?", accessKeys)
+	}
+}
+
+// accessKeyLikeEscaper 转义 LIKE 模式中的元字符（\ % _）。
+// 顺序要求：先转义转义符 \ 自身，避免二次转义后续插入的转义符。
+var accessKeyLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// WithAccessKeyLike 按 access_key 模糊过滤，nameSelector 中的 \ % _ 会被转义。
+func WithAccessKeyLike(selector string) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if selector == "" {
+			return tx
+		}
+		return tx.Where("access_key LIKE ?", "%"+accessKeyLikeEscaper.Replace(selector)+"%")
 	}
 }
 

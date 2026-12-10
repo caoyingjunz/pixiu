@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/caoyingjunz/pixiu/pkg/jobmanager"
 )
@@ -43,6 +44,7 @@ type Config struct {
 	Log         LogOptions              `yaml:"log"`
 	TLS         TLSOptions              `yaml:"tls"`
 	KubeGateway KubeGatewayOptions      `yaml:"kube_gateway"`
+	AKSK        AKSKOptions             `yaml:"aksk"`
 	Runtime     RuntimeOptions          `yaml:"runtime"`
 
 	AlertHistory jobmanager.AlertHistoryOptions `yaml:"alert"`
@@ -136,6 +138,10 @@ type DefaultOptions struct {
 	Mode   Mode   `yaml:"mode"`
 	Listen int    `yaml:"listen"`
 	JWTKey string `yaml:"jwt_key"`
+	// EncryptKey 敏感字段（API 密钥 SecretKey 等）加密密钥。
+	// 未配置时回退 sha256("pixiu-access-key:"+jwt_key) 派生，保证任何配置下都加密落库；
+	// 生产环境建议显式配置强随机值。
+	EncryptKey string `yaml:"encrypt_key"`
 	// CloudShell/工具容器镜像
 	Toolbox string `yaml:"toolbox"`
 
@@ -160,6 +166,28 @@ type DefaultOptions struct {
 
 func (o DefaultOptions) Valid() error {
 	return nil
+}
+
+// AKSKOptions AK/SK 请求签名认证配置。
+type AKSKOptions struct {
+	// Enabled 是否启用 AK/SK 签名认证；未配置视为启用。
+	Enabled *bool `yaml:"enabled"`
+	// ClockSkewSeconds 签名时间窗（秒），默认 300。
+	ClockSkewSeconds int `yaml:"clock_skew_seconds"`
+}
+
+// IsEnabled 返回 AK/SK 签名认证是否启用；未配置时默认开启。
+func (o AKSKOptions) IsEnabled() bool {
+	return o.Enabled == nil || *o.Enabled
+}
+
+// ClockSkew 返回签名时间窗；未配置或非正数时使用默认 300 秒。
+func (o AKSKOptions) ClockSkew() time.Duration {
+	sec := o.ClockSkewSeconds
+	if sec <= 0 {
+		sec = 300
+	}
+	return time.Duration(sec) * time.Second
 }
 
 // KubeGatewayOptions 集群代理 kubeconfig /k8s 网关配置。

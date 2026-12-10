@@ -18,6 +18,7 @@ package controller
 
 import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
+	"github.com/caoyingjunz/pixiu/pkg/controller/access"
 	"github.com/caoyingjunz/pixiu/pkg/controller/agent"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert"
 	"github.com/caoyingjunz/pixiu/pkg/controller/apiresource"
@@ -61,6 +62,7 @@ type PixiuInterface interface {
 	alert.Getter
 	email.Getter
 	auth.Getter
+	access.Getter
 	backup.Getter
 	extensioncontroller.Getter
 	apps.Getter
@@ -96,6 +98,9 @@ func (p *pixiu) Email() email.Interface {
 }
 func (p *pixiu) Auth() auth.Interface {
 	return auth.New(p.cc, p.factory)
+}
+func (p *pixiu) Access() access.Interface {
+	return access.NewAccess(p.cc, p.factory)
 }
 func (p *pixiu) Backup() backup.Interface {
 	return backup.New(p.cc, p.factory, p.Cluster(), p.Extension().ObjectStorage())

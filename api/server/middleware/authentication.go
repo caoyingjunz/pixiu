@@ -65,6 +65,11 @@ func Authentication(o *options.Options) gin.HandlerFunc {
 			return
 		}
 
+		// AK/SK 签名认证：携带 AK 头时走独立分支，不回退 JWT。
+		if handleAccessKeyAuth(c, o) {
+			return
+		}
+
 		roleId, err := parseRoleAndValidClaim(c, o, keyBytes)
 		if err != nil {
 			httputils.AbortFailedWithCode(c, http.StatusUnauthorized, err)

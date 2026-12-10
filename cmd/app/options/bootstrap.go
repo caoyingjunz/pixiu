@@ -287,6 +287,7 @@ var defaultRoleMenus = []string{
 	"monitor.logs",
 	"monitor.alert",
 	"monitor.datasource",
+	"system.api-key",
 	"system.user-center",
 }
 

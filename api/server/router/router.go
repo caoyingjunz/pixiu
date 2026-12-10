@@ -29,6 +29,7 @@ import (
 	_ "github.com/caoyingjunz/pixiu/api/server/validator"
 
 	"github.com/caoyingjunz/pixiu/api/server/middleware"
+	"github.com/caoyingjunz/pixiu/api/server/router/access"
 	"github.com/caoyingjunz/pixiu/api/server/router/agent"
 	"github.com/caoyingjunz/pixiu/api/server/router/apiresource"
 	appsrouter "github.com/caoyingjunz/pixiu/api/server/router/apps"
@@ -67,6 +68,7 @@ func InstallRouters(o *options.Options) {
 		apiresource.NewRouter,
 		authrouter.NewRouter,
 		user.NewRouter,
+		access.NewRouter,
 		distribution.NewRouter,
 		plan.NewRouter,
 		node.NewRouter,
