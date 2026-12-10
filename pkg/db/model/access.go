@@ -39,6 +39,9 @@ type Access struct {
 
 	Disabled   bool       `gorm:"column:disabled;not null;default:false" json:"disabled"`
 	ExpireTime *time.Time `gorm:"column:expire_time;type:datetime" json:"expire_time"`
+
+	// LastUsedAt 最近一次凭据使用时间；AK/SK 尚未接入认证链路，当前恒为空。
+	LastUsedAt *time.Time `gorm:"column:last_used_at;type:datetime" json:"last_used_at"`
 }
 
 func (Access) TableName() string {

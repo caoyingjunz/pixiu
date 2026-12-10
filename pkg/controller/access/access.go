@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"k8s.io/klog/v2"
 
@@ -38,6 +39,9 @@ import (
 
 // accessKeyEncryptSalt 未配置 encrypt_key 时的回退密钥前缀。
 const accessKeyEncryptSalt = "pixiu-access-key:"
+
+// maxAccessKeysPerUser 每个账号可持有的 API 密钥上限（统计全部未删除密钥，含禁用/过期）。
+const maxAccessKeysPerUser = 2
 
 type Getter interface {
 	Access() Interface
@@ -95,6 +99,30 @@ func accessNotFound() error {
 	return errors.NewError(fmt.Errorf("API 密钥不存在"), http.StatusNotFound)
 }
 
+// validateAccessExpireTime expire 为空表示永久有效；提供时必须晚于 now。
+func validateAccessExpireTime(expire *time.Time, now time.Time) error {
+	if expire == nil {
+		return nil
+	}
+	if !expire.After(now) {
+		return errors.ErrInvalidRequest
+	}
+	return nil
+}
+
+// accessExpired 判断密钥是否已过期（expire 为空视为不过期）。
+func accessExpired(expire *time.Time, now time.Time) bool {
+	if expire == nil {
+		return false
+	}
+	return !expire.After(now)
+}
+
+// canRevealSecret 仅归属用户本人可查看明文 SecretKey（管理员亦不可）。
+func canRevealSecret(callerId, ownerId int64) bool {
+	return callerId == ownerId
+}
+
 func (a *accessController) Create(ctx context.Context, req *types.CreateAccessRequest) (*types.AccessResponse, error) {
 	caller, err := httputils.GetUserFromContext(ctx)
 	if err != nil || caller == nil {
@@ -122,6 +150,11 @@ func (a *accessController) Create(ctx context.Context, req *types.CreateAccessRe
 		return nil, errors.ErrUserNotFound
 	}
 
+	// 有效期校验：提供时必须晚于当前时间（400）。
+	if err = validateAccessExpireTime(req.ExpireTime, time.Now()); err != nil {
+		return nil, err
+	}
+
 	ak, err := pixiuutil.GenerateAccessKey()
 	if err != nil {
 		klog.Errorf("failed to generate access key: %v", err)
@@ -147,7 +180,23 @@ func (a *accessController) Create(ctx context.Context, req *types.CreateAccessRe
 		Disabled:   false,
 		ExpireTime: req.ExpireTime,
 	}
-	if _, err = a.factory.Access().Create(ctx, object); err != nil {
+	// 配额校验与创建放在同一事务内，并对该用户区间计数加行锁（FOR UPDATE），避免并发 Count 后双插入超限。
+	err = a.factory.Transaction(ctx, func(tx db.ShareDaoFactory) error {
+		total, err := tx.Access().Count(ctx, db.WithUser(target.Id), db.WithForUpdate())
+		if err != nil {
+			return err
+		}
+		if total >= maxAccessKeysPerUser {
+			return errors.NewError(fmt.Errorf("每个账号最多创建 %d 个 API 密钥", maxAccessKeysPerUser), http.StatusConflict)
+		}
+		_, err = tx.Access().Create(ctx, object)
+		return err
+	})
+	if err != nil {
+		// 业务错误（400/409）原样返回，其余按内部错误处理。
+		if apiErr, ok := err.(errors.Error); ok {
+			return nil, apiErr
+		}
 		klog.Errorf("failed to create access key: %v", err)
 		return nil, errors.ErrServerInternal
 	}
@@ -229,7 +278,8 @@ func (a *accessController) ViewSecret(ctx context.Context, accessKey string, req
 	if object == nil {
 		return nil, accessNotFound()
 	}
-	if !canOperate(caller, object.UserId) {
+	// 明文 SecretKey 仅归属用户本人可查看，管理员亦不可查看他人密钥。
+	if !canRevealSecret(caller.Id, object.UserId) {
 		return nil, errors.ErrForbidden
 	}
 
@@ -270,6 +320,11 @@ func (a *accessController) Update(ctx context.Context, accessKey string, req *ty
 	}
 	if !canOperate(caller, object.UserId) {
 		return errors.ErrForbidden
+	}
+
+	// 启用动作（disabled=false）不允许作用于已过期密钥。
+	if req.Disabled != nil && !*req.Disabled && accessExpired(object.ExpireTime, time.Now()) {
+		return errors.NewError(fmt.Errorf("API 密钥已过期，无法启用"), http.StatusConflict)
 	}
 
 	// 以读取到的 resource_version 做乐观锁更新
