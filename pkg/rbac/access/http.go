@@ -47,10 +47,10 @@ const (
 	pathExternal     = "/pixiu/external/*act"
 
 	// API 密钥管理入口（归属校验与 Root/Admin 校验在 controller 完成）
-	pathAccess            = "/pixiu/access"
-	pathAccessSecret      = "/pixiu/access/:accessKey/secret"
-	pathAccessDetail      = "/pixiu/access/:accessKey"
-	pathAccessBatchDelete = "/pixiu/access/batch/delete"
+	pathAccess            = "/pixiu/api-keys"
+	pathAccessSecret      = "/pixiu/api-keys/:accessKey/secret"
+	pathAccessDetail      = "/pixiu/api-keys/:accessKey"
+	pathAccessBatchDelete = "/pixiu/api-keys/batch/delete"
 )
 
 // Classify 根据角色与请求路由模板分类决策（不含 DB 查询）。

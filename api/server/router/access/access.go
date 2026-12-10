@@ -38,7 +38,7 @@ func NewRouter(o *options.Options) {
 func (a *accessRouter) initRoutes(httpEngine *gin.Engine) {
 	accessGroup := &apiregistry.Group{
 		Name:    "API密钥管理",
-		BaseURL: "/pixiu/access",
+		BaseURL: "/pixiu/api-keys",
 		Entries: []apiregistry.RouteEntry{
 			{Method: "POST", RelativePath: "", Handler: a.createAccess, Description: "创建API密钥"},
 			{Method: "GET", RelativePath: "", Handler: a.listAccesses, Description: "查看API密钥列表"},
@@ -49,5 +49,5 @@ func (a *accessRouter) initRoutes(httpEngine *gin.Engine) {
 			{Method: "DELETE", RelativePath: "/:accessKey", Handler: a.deleteAccess, Description: "删除API密钥"},
 		},
 	}
-	accessGroup.Register(httpEngine.Group("/pixiu/access"), a.c.APIResource())
+	accessGroup.Register(httpEngine.Group("/pixiu/api-keys"), a.c.APIResource())
 }
