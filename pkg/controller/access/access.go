@@ -52,10 +52,11 @@ type Getter interface {
 type Interface interface {
 	Create(ctx context.Context, req *types.CreateAccessRequest) (*types.AccessResponse, error)
 	List(ctx context.Context, listOption types.ListOptions) (interface{}, error)
-	ViewSecret(ctx context.Context, accessKey string, req *types.ViewAccessSecretRequest) (*types.AccessSecretResponse, error)
 	Update(ctx context.Context, accessKey string, req *types.UpdateAccessRequest) error
 	Delete(ctx context.Context, accessKey string) error
+
 	BatchDelete(ctx context.Context, req *types.BatchDeleteAccessRequest) (*types.AccessBatchDeleteResult, error)
+	ViewSecret(ctx context.Context, accessKey string, req *types.ViewAccessSecretRequest) (*types.AccessSecretResponse, error)
 
 	// VerifySignature 校验 AK/SK 请求签名，成功返回密钥对象与归属用户。
 	// 错误均为 api/server/errors.Error：密钥无效/禁用/过期/验签失败为 401，用户禁用为 403，内部错误为 500。
@@ -90,13 +91,47 @@ func (a *accessController) encryptKey() []byte {
 	return encryptutil.DeriveKey(accessEncryptSecret(a.cc))
 }
 
-// canOperate 判断当前用户是否有权操作归属 ownerId 的 API 密钥：
-// Root(0) 与 Admin(1) 可操作任何人的密钥，普通用户仅本人。
-func canOperate(user *model.User, ownerId int64) bool {
-	if user == nil {
+// canManageOwnerKey 判定 caller 能否管理 owner 的密钥：
+// 本人始终可以；Root 可管理任何人；Admin 可管理非 Root 用户；普通用户仅本人。
+// 关键约束：Admin 不得对 Root 用户的密钥做创建/启停/删除等操作，避免提权与明文 SK 泄露。
+func canManageOwnerKey(callerRole model.UserLevel, callerId, ownerId int64, ownerRole model.UserLevel) bool {
+	if callerId == ownerId {
+		return true
+	}
+	if callerRole == model.RoleRoot {
+		return true
+	}
+	if callerRole != model.RoleAdmin {
 		return false
 	}
-	return user.Role == model.RoleRoot || user.Role == model.RoleAdmin || user.Id == ownerId
+	return ownerRole != model.RoleRoot
+}
+
+// ensureCanManageKey owner 为空时按对象归属加载；非本人且非 Root/Admin 直接拒绝。
+// Root 操作 Root 自己的密钥走 callerId==ownerId 放行；Admin 操作 Root 的密钥被拒。
+func (a *accessController) ensureCanManageKey(ctx context.Context, caller *model.User, ownerId int64) error {
+	if caller == nil {
+		return errors.ErrForbidden
+	}
+	if ownerId == caller.Id {
+		return nil
+	}
+	// 非管理员（既非 Root 也非 Admin）对他人密钥一律拒绝
+	if caller.Role != model.RoleRoot && caller.Role != model.RoleAdmin {
+		return errors.ErrForbidden
+	}
+	owner, err := a.factory.User().Get(ctx, ownerId)
+	if err != nil {
+		klog.Errorf("failed to get owner user %d for access management: %v", ownerId, err)
+		return errors.ErrServerInternal
+	}
+	if owner == nil {
+		return errors.ErrForbidden
+	}
+	if !canManageOwnerKey(caller.Role, caller.Id, ownerId, owner.Role) {
+		return errors.ErrForbidden
+	}
+	return nil
 }
 
 func isAdmin(user *model.User) bool {
@@ -156,6 +191,10 @@ func (a *accessController) Create(ctx context.Context, req *types.CreateAccessRe
 	}
 	if target == nil {
 		return nil, errors.ErrUserNotFound
+	}
+	// Admin 不得为 Root 用户创建密钥（会拿到明文 SK）；Root 可管理任何人，普通用户仅本人。
+	if !canManageOwnerKey(caller.Role, caller.Id, target.Id, target.Role) {
+		return nil, errors.ErrForbidden
 	}
 
 	// 有效期校验：提供时必须晚于当前时间（400）。
@@ -326,8 +365,8 @@ func (a *accessController) Update(ctx context.Context, accessKey string, req *ty
 	if object == nil {
 		return accessNotFound()
 	}
-	if !canOperate(caller, object.UserId) {
-		return errors.ErrForbidden
+	if err = a.ensureCanManageKey(ctx, caller, object.UserId); err != nil {
+		return err
 	}
 
 	// 启用动作（disabled=false）不允许作用于已过期密钥。
@@ -363,8 +402,8 @@ func (a *accessController) Delete(ctx context.Context, accessKey string) error {
 	if object == nil {
 		return accessNotFound()
 	}
-	if !canOperate(caller, object.UserId) {
-		return errors.ErrForbidden
+	if err = a.ensureCanManageKey(ctx, caller, object.UserId); err != nil {
+		return err
 	}
 
 	if err = a.factory.Access().Delete(ctx, accessKey); err != nil {
@@ -399,14 +438,20 @@ func (a *accessController) BatchDelete(ctx context.Context, req *types.BatchDele
 		return result, nil
 	}
 
-	exists := make(map[string]struct{}, len(objects))
+	exists := make(map[string]*model.Access, len(objects))
 	for i := range objects {
-		exists[objects[i].AccessKey] = struct{}{}
+		exists[objects[i].AccessKey] = &objects[i]
 	}
 
 	for _, key := range req.AccessKeys {
-		if _, ok := exists[key]; !ok {
+		object, ok := exists[key]
+		if !ok {
 			result.Failed = append(result.Failed, types.AccessBatchFailure{Key: key, Reason: "API 密钥不存在"})
+			continue
+		}
+		// 逐条归属校验：Admin 不得批量删除 Root 用户的密钥，普通用户仅本人（此处已被 isAdmin 前置拦截）。
+		if err = a.ensureCanManageKey(ctx, caller, object.UserId); err != nil {
+			result.Failed = append(result.Failed, types.AccessBatchFailure{Key: key, Reason: "无权删除该密钥"})
 			continue
 		}
 		if err = a.factory.Access().Delete(ctx, key); err != nil {
@@ -422,7 +467,14 @@ func (a *accessController) BatchDelete(ctx context.Context, req *types.BatchDele
 	return result, nil
 }
 
+// accessAuthFailed 统一的认证失败文案：未知 AK 与签名不匹配共用，避免仅凭 AK 探测密钥状态（禁用/过期）。
+func accessAuthFailed() error {
+	return errors.NewError(fmt.Errorf("认证失败：AccessKey 无效或签名不匹配"), http.StatusUnauthorized)
+}
+
 // VerifySignature 校验 AK/SK 请求签名并返回密钥对象与归属用户。
+// 防探测口径：先解密并验签，验签通过后才暴露禁用/过期等状态；
+// 未知 AK 与签名不匹配统一返回同一文案，避免 oracle。
 func (a *accessController) VerifySignature(ctx context.Context, accessKey, canonical, signature string) (*model.Access, *model.User, error) {
 	object, err := a.factory.Access().Get(ctx, accessKey)
 	if err != nil {
@@ -430,22 +482,25 @@ func (a *accessController) VerifySignature(ctx context.Context, accessKey, canon
 		return nil, nil, errors.ErrServerInternal
 	}
 	if object == nil {
-		return nil, nil, errors.NewError(fmt.Errorf("无效的 AccessKey"), http.StatusUnauthorized)
-	}
-	if object.Disabled {
-		return nil, nil, errors.NewError(fmt.Errorf("API 密钥已被禁用"), http.StatusUnauthorized)
-	}
-	if accessExpired(object.ExpireTime, time.Now()) {
-		return nil, nil, errors.NewError(fmt.Errorf("API 密钥已过期"), http.StatusUnauthorized)
+		return nil, nil, accessAuthFailed()
 	}
 
+	// 先解密再验签：禁用/过期的密钥也执行解密+验签（成本很小），确保状态判定在验签之后。
 	sk, err := encryptutil.Decrypt(object.SecretKey, a.encryptKey())
 	if err != nil {
 		klog.Errorf("failed to decrypt access key %s secret: %v", accessKey, err)
 		return nil, nil, errors.NewError(fmt.Errorf("解密 SecretKey 失败，请检查 encrypt_key 配置"), http.StatusInternalServerError)
 	}
 	if !accesssign.Verify(sk, canonical, signature) {
-		return nil, nil, errors.NewError(fmt.Errorf("签名校验失败"), http.StatusUnauthorized)
+		return nil, nil, accessAuthFailed()
+	}
+
+	// 验签通过后再暴露密钥状态，避免仅凭 AK 探测禁用/过期。
+	if object.Disabled {
+		return nil, nil, errors.NewError(fmt.Errorf("API 密钥已被禁用"), http.StatusUnauthorized)
+	}
+	if accessExpired(object.ExpireTime, time.Now()) {
+		return nil, nil, errors.NewError(fmt.Errorf("API 密钥已过期"), http.StatusUnauthorized)
 	}
 
 	user, err := a.factory.User().Get(ctx, object.UserId)
@@ -454,7 +509,7 @@ func (a *accessController) VerifySignature(ctx context.Context, accessKey, canon
 		return nil, nil, errors.ErrServerInternal
 	}
 	if user == nil {
-		return nil, nil, errors.NewError(fmt.Errorf("无效的 AccessKey"), http.StatusUnauthorized)
+		return nil, nil, accessAuthFailed()
 	}
 	if user.Status == model.UserStatusForbidden {
 		return nil, nil, errors.NewError(fmt.Errorf("用户已被禁用"), http.StatusForbidden)

@@ -161,8 +161,7 @@ func authenticateByAccessKey(c *gin.Context, o *options.Options) error {
 
 // isAKSKForbiddenPath 判定 AK/SK 禁止访问的路径：凭据管理面与登录/会话类接口。
 func isAKSKForbiddenPath(path string) bool {
-	return strings.HasPrefix(path, "/pixiu/api-keys") ||
-		strings.HasPrefix(path, "/pixiu/auth/")
+	return strings.HasPrefix(path, "/pixiu/api-keys") || strings.HasPrefix(path, "/pixiu/auth/")
 }
 
 // withinClockSkew 判断请求时间戳是否落在 now±skew 之内。
@@ -215,6 +214,7 @@ func maybeTouchLastUsed(o *options.Options, ak string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+
 		o.Controller.Access().TouchLastUsed(ctx, ak)
 	}()
 }
