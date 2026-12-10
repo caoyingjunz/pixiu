@@ -894,6 +894,50 @@ func (a PlanNodeAuth) SSHUser() string {
 	return user
 }
 
+// ApplyPatch 用 patch 中的非空字段覆盖当前认证配置，返回合并后的结果。
+// 前端回显主机凭据时不返回密码与私钥（脱敏），因此空的用户名/密码/私钥
+// 视为“未修改”，保留当前值，避免存量主机的凭据被空值清空。
+func (a PlanNodeAuth) ApplyPatch(patch PlanNodeAuth) PlanNodeAuth {
+	out := a
+	if patch.Type != "" {
+		out.Type = patch.Type
+	}
+	if patch.Port > 0 {
+		out.Port = patch.Port
+	}
+
+	switch out.Type {
+	case PasswordAuth:
+		if patch.Password == nil {
+			break
+		}
+		if out.Password == nil {
+			out.Password = &PasswordSpec{}
+		}
+		if u := strings.TrimSpace(patch.Password.User); u != "" {
+			out.Password.User = u
+		}
+		if patch.Password.Password != "" {
+			out.Password.Password = patch.Password.Password
+		}
+	case KeyAuth:
+		if patch.Key == nil {
+			break
+		}
+		if out.Key == nil {
+			out.Key = &KeySpec{}
+		}
+		if u := strings.TrimSpace(patch.Key.User); u != "" {
+			out.Key.User = u
+		}
+		if patch.Key.Data != "" {
+			out.Key.Data = patch.Key.Data
+		}
+	}
+
+	return out
+}
+
 type PlanTask struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`

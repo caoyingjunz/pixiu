@@ -74,7 +74,7 @@ func (p *plan) syncPlanNodes(ctx context.Context, planId int64, nodes []types.Cr
 	return nil
 }
 
-// applyPlanNode 有 node_id 则绑定/更新已有节点（plan_id/role/cri/ip，不改 auth）；无 node_id 则新建计划节点。
+// applyPlanNode 有 node_id 则绑定/更新已有节点（plan_id/role/cri/ip/auth）；无 node_id 则新建计划节点。
 func (p *plan) applyPlanNode(ctx context.Context, planId int64, req *types.CreatePlanNodeRequest, tx *gorm.DB) error {
 	role := strings.Join(req.Role, ",")
 
@@ -104,6 +104,19 @@ func (p *plan) applyPlanNode(ctx context.Context, planId int64, req *types.Creat
 		// 两处入口均可更新；请求未携带（空值）时保持原值不覆盖
 		if req.Ip != "" {
 			updates["ip"] = req.Ip
+		}
+		// 存量主机在部署计划内修改登录用户名/密码后写回 nodes.auth，使部署渲染用到新凭据。
+		// 请求未携带的凭据字段（脱敏回显的空值）保留库中原值，避免清空密码或私钥。
+		var oldAuth types.PlanNodeAuth
+		if object.Auth != "" {
+			if err := oldAuth.Unmarshal(object.Auth); err != nil {
+				klog.Errorf("unmarshal auth of node %d: %v", req.NodeId, err)
+				return errors.ErrServerInternal
+			}
+		}
+		merged := oldAuth.ApplyPatch(req.Auth)
+		if authStr, err := merged.Marshal(); err == nil {
+			updates["auth"] = authStr
 		}
 
 		return p.factory.Plan().Node().Update(ctx, tx, req.NodeId, object.ResourceVersion, updates)
