@@ -1,0 +1,35 @@
+# pixiu-cli 命令行工具镜像：etcdctl + mysqldump + s5cmd
+# 目标：体积尽可能小，仅用于一次性命令执行（如 etcd 备份/恢复、MySQL 导出、S3 上传）
+FROM alpine:3.22 AS builder
+
+# 版本统一在此维护；调整版本即会改动本 Dockerfile，按 CI 路径规则自动触发构建
+ARG ETCD_VERSION=v3.5.36
+ARG S5CMD_VERSION=2.3.0
+# buildx 自动注入（本地 docker build 时回退 uname）
+ARG TARGETARCH
+
+RUN apk add --no-cache curl tar
+
+RUN set -eux; \
+    case "${TARGETARCH:-$(uname -m)}" in \
+      amd64|x86_64) ETCD_ARCH=amd64; S5CMD_ARCH=64bit ;; \
+      arm64|aarch64) ETCD_ARCH=arm64; S5CMD_ARCH=arm64 ;; \
+      *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/etcd.tar.gz "https://github.com/etcd-io/etcd/releases/download/${ETCD_VERSION}/etcd-${ETCD_VERSION}-linux-${ETCD_ARCH}.tar.gz"; \
+    tar -xzf /tmp/etcd.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/etcd-${ETCD_VERSION}-linux-${ETCD_ARCH}/etcdctl" /usr/local/bin/etcdctl; \
+    curl -fsSL -o /tmp/s5cmd.tar.gz "https://github.com/peak/s5cmd/releases/download/v${S5CMD_VERSION}/s5cmd_${S5CMD_VERSION}_Linux-${S5CMD_ARCH}.tar.gz"; \
+    tar -xzf /tmp/s5cmd.tar.gz -C /tmp s5cmd; \
+    install -m 0755 /tmp/s5cmd /usr/local/bin/s5cmd; \
+    rm -rf /tmp/etcd.tar.gz /tmp/s5cmd.tar.gz "/tmp/etcd-${ETCD_VERSION}-linux-${ETCD_ARCH}"
+
+FROM alpine:3.22
+
+# mariadb-client 提供 mysqldump / mysql，兼容 pixiu 默认的 MySQL 5.7
+RUN apk add --no-cache ca-certificates mariadb-client
+
+COPY --from=builder /usr/local/bin/etcdctl /usr/local/bin/etcdctl
+COPY --from=builder /usr/local/bin/s5cmd /usr/local/bin/s5cmd
+
+CMD ["/bin/sh"]
