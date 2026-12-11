@@ -894,6 +894,104 @@ func (a PlanNodeAuth) SSHUser() string {
 	return user
 }
 
+// ApplyPatch 以 patch 合并认证信息，返回合并后的新对象，不修改接收者。
+//   - patch.Type 为空时沿用原类型；切换认证类型必须携带新凭据（password / key.Data）；
+//   - 同类型时非空 user/password/data 才覆盖，缺省字段保留原值；
+//   - port 仅在 patch.Port > 0 时覆盖。
+func (a PlanNodeAuth) ApplyPatch(patch PlanNodeAuth) (PlanNodeAuth, error) {
+	targetType := a.Type
+	if patch.Type != "" {
+		targetType = patch.Type
+	}
+	if targetType == "" {
+		return a, nil
+	}
+
+	port := a.Port
+	if patch.Port > 0 {
+		port = patch.Port
+	}
+
+	if targetType != a.Type {
+		switch targetType {
+		case PasswordAuth:
+			if patch.Password == nil || strings.TrimSpace(patch.Password.Password) == "" {
+				return a, fmt.Errorf("switching auth type requires a new password")
+			}
+			user := patch.Password.User
+			if strings.TrimSpace(user) == "" {
+				user = a.SSHUser()
+			}
+			return PlanNodeAuth{
+				Type:     PasswordAuth,
+				Port:     port,
+				Password: &PasswordSpec{User: user, Password: patch.Password.Password},
+			}, nil
+		case KeyAuth:
+			if patch.Key == nil || strings.TrimSpace(patch.Key.Data) == "" {
+				return a, fmt.Errorf("switching auth type requires a new private key")
+			}
+			user := patch.Key.User
+			if strings.TrimSpace(user) == "" {
+				user = a.SSHUser()
+			}
+			return PlanNodeAuth{
+				Type: KeyAuth,
+				Port: port,
+				Key:  &KeySpec{User: user, Data: patch.Key.Data},
+			}, nil
+		default:
+			return a, fmt.Errorf("unsupported auth type %q", targetType)
+		}
+	}
+
+	// 同类型合并：先复制出新的 spec，避免修改接收者共享的指针。
+	out := PlanNodeAuth{Type: a.Type, Port: port}
+	switch a.Type {
+	case PasswordAuth:
+		spec := &PasswordSpec{}
+		if a.Password != nil {
+			*spec = *a.Password
+		}
+		if patch.Password != nil {
+			if strings.TrimSpace(patch.Password.User) != "" {
+				spec.User = patch.Password.User
+			}
+			if strings.TrimSpace(patch.Password.Password) != "" {
+				spec.Password = patch.Password.Password
+			}
+		}
+		out.Password = spec
+	case KeyAuth:
+		spec := &KeySpec{}
+		if a.Key != nil {
+			*spec = *a.Key
+		}
+		if patch.Key != nil {
+			if strings.TrimSpace(patch.Key.User) != "" {
+				spec.User = patch.Key.User
+			}
+			if strings.TrimSpace(patch.Key.Data) != "" {
+				spec.Data = patch.Key.Data
+			}
+		}
+		out.Key = spec
+	}
+	return out, nil
+}
+
+// Masked 返回脱敏副本：保留 type/port/user，清除密码明文与私钥内容。
+func (a PlanNodeAuth) Masked() PlanNodeAuth {
+	out := PlanNodeAuth{Type: a.Type, Port: a.Port}
+	switch a.Type {
+	case PasswordAuth:
+		out.Password = &PasswordSpec{User: a.SSHUser()}
+	case KeyAuth:
+		out.Key = &KeySpec{User: a.SSHUser()}
+	}
+	return out
+}
+
 type PlanTask struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`
