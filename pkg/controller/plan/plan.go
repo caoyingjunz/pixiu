@@ -413,7 +413,16 @@ func (p *plan) Get(ctx context.Context, pid int64) (*types.Plan, error) {
 		return nil, err
 	}
 
-	return AssemblePlanView(ctx, p.factory, pid)
+	view, err := AssemblePlanView(ctx, p.factory, pid)
+	if err != nil {
+		return nil, err
+	}
+	// 用户态返回脱敏后的节点凭据，避免明文密码/私钥外泄；
+	// 机器身份（agent 数据面）仍走 AssemblePlanView 获取真实凭据。
+	for i := range view.Nodes {
+		view.Nodes[i].Auth = view.Nodes[i].Auth.Masked()
+	}
+	return view, nil
 }
 
 // AssemblePlanView 组装 plan 完整视图（主表 + config + nodes），不做用户态鉴权。
