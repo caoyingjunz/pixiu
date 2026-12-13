@@ -32,6 +32,7 @@ type ClusterType uint8
 const (
 	ClusterTypeStandard ClusterType = iota // 标准集群
 	ClusterTypeCustom                      // 自建集群
+	ClusterTypeExternal                    // 受限集群（外部导入，非管理员 kubeconfig）
 )
 
 // ConnectMode 控制面访问下游集群的方式

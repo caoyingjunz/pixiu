@@ -232,6 +232,15 @@ func (c *cluster) validateKubeconfigServer(kubeConfig string) error {
 	return nil
 }
 
+// needsClusterInit 判断导入集群后是否需要执行集群内初始化写操作
+// （创建 pixiu-system namespace 与 pixiu-view ClusterRole）。
+// 隧道模式、授权子集群与受限集群（外部非管理员 kubeconfig）均跳过。
+func needsClusterInit(req *types.CreateClusterRequest) bool {
+	return req.ConnectMode != model.ConnectModeTunnel &&
+		req.PermissionId == 0 &&
+		req.Type != model.ClusterTypeExternal
+}
+
 func (c *cluster) Create(ctx context.Context, req *types.CreateClusterRequest) (*model.Cluster, error) {
 	if err := c.preCreate(ctx, req); err != nil {
 		return nil, errors.NewError(err, http.StatusBadRequest)
@@ -302,7 +311,8 @@ func (c *cluster) Create(ctx context.Context, req *types.CreateClusterRequest) (
 	// 隧道模式：Agent 未上线前不强制注入 ClusterRole，也无法通过隧道创建命名空间
 	// 授权子集群：kubeconfig 为 scoped SA，无 namespaces 权限；pixiu-system / 内置 Role
 	// 已由主集群侧 addKubernetesRule 处理，此处跳过。
-	if req.ConnectMode != model.ConnectModeTunnel && req.PermissionId == 0 {
+	// 受限集群：kubeconfig 为非管理员凭据，无集群级写权限，跳过初始化写操作。
+	if needsClusterInit(req) {
 		if err = c.ensurePixiuSystemNamespace(ctx, cs); err != nil {
 			klog.Errorf("cluster %s: create pixiu-system namespace failed, rolling back by deleting the cluster: %v", req.Name, err)
 			if delErr := c.Delete(ctx, obj.Id, true); delErr != nil {

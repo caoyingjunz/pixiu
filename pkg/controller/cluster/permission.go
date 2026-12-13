@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	servererrors "github.com/caoyingjunz/pixiu/api/server/errors"
@@ -53,6 +54,14 @@ func (c *cluster) preCreatePermission(ctx context.Context, uid int64, req *types
 		return fmt.Errorf("创建前检查失败 %v", err)
 	}
 
+	return nil
+}
+
+// ensureClusterGrantable 校验主集群是否允许授权：受限集群（外部非管理员 kubeconfig）不允许授权。
+func ensureClusterGrantable(clu *model.Cluster) error {
+	if clu.ClusterType == model.ClusterTypeExternal {
+		return servererrors.NewError(fmt.Errorf("受限集群不支持授权"), http.StatusForbidden)
+	}
 	return nil
 }
 
@@ -107,6 +116,10 @@ func (c *cluster) CreatePermission(ctx context.Context, req *types.CreatePermiss
 	// 授权属于主集群所有者的权限，非主集群 owner 或超管一律 403
 	if err = util.CheckResourceOwner(ctx, old.UserId); err != nil {
 		klog.Errorf("failed to check master cluster owner: %v", err)
+		return err
+	}
+
+	if err = ensureClusterGrantable(old); err != nil {
 		return err
 	}
 

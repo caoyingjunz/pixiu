@@ -844,6 +844,14 @@ func modelNode2Summary(o *model.Node) types.ClusterExpansionNodeSummary {
 	}
 }
 
+// ensureClusterExpandable 校验集群是否允许扩容：受限集群（外部非管理员 kubeconfig）不允许扩容。
+func ensureClusterExpandable(clu *model.Cluster) error {
+	if clu.ClusterType == model.ClusterTypeExternal {
+		return errors.NewError(fmt.Errorf("受限集群不支持扩容"), http.StatusForbidden)
+	}
+	return nil
+}
+
 // authorize 校验集群访问权：超管 / owner / 角色 scope 命中均可访问。
 func (c *controller) authorize(ctx context.Context, clusterId int64) (*model.Cluster, *model.User, error) {
 	user, err := httputils.GetUserFromContext(ctx)
@@ -864,6 +872,9 @@ func (c *controller) authorize(ctx context.Context, clusterId int64) (*model.Clu
 	}
 
 	if err = util.CheckResourceAccess(ctx, c.factory, obj.UserId, types.ResourceTypeCluster, clusterId); err != nil {
+		return nil, nil, err
+	}
+	if err = ensureClusterExpandable(obj); err != nil {
 		return nil, nil, err
 	}
 	return obj, user, nil
