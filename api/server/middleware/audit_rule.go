@@ -76,6 +76,15 @@ var auditRules = map[string]auditRule{
 	"POST /pixiu/backup/restores/:restoreId/run": {Operation: auditlog.OperationRestore, Kind: "Restore"},
 	"DELETE /pixiu/backup/restores/:restoreId":   {Kind: "Restore"},
 
+	"POST /pixiu/clusters/:clusterId/etcd-backup/plans":                     {Kind: "EtcdBackupPlan"},
+	"PUT /pixiu/clusters/:clusterId/etcd-backup/plans/:planId":              {Kind: "EtcdBackupPlan"},
+	"DELETE /pixiu/clusters/:clusterId/etcd-backup/plans/:planId":           {Kind: "EtcdBackupPlan"},
+	"POST /pixiu/clusters/:clusterId/etcd-backup/backups":                   {Operation: auditlog.OperationBackup, Kind: "EtcdBackup"},
+	"DELETE /pixiu/clusters/:clusterId/etcd-backup/backups/:recordId":       {Kind: "EtcdBackup"},
+	"GET /pixiu/clusters/:clusterId/etcd-backup/backups/:recordId/download": {Kind: "EtcdBackup"},
+	// 读取节点证书会落到审计，便于追溯谁把私钥取回了浏览器
+	"GET /pixiu/clusters/:clusterId/etcd-backup/certs": {Kind: "EtcdBackup"},
+
 	"POST /pixiu/apps/charts":                                                   {Operation: auditlog.OperationUpload, Kind: "Chart"},
 	"DELETE /pixiu/apps/charts/:id":                                             {Kind: "Chart"},
 	"POST /pixiu/apps/clusters/:cluster/namespaces/:namespace/releases":         {Kind: "Release"},
@@ -119,6 +128,10 @@ func detectObjectTypeFromPath(path string) model.ObjectType {
 		return model.ObjectAccess
 	}
 	if strings.HasPrefix(path, "/pixiu/backup") {
+		return model.ObjectBackup
+	}
+	// etcd 备份挂在集群路径下，不单独识别会被记成「更新集群」。
+	if strings.Contains(path, "/etcd-backup/") {
 		return model.ObjectBackup
 	}
 	if strings.HasPrefix(path, "/pixiu/extension/") {

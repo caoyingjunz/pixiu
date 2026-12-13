@@ -32,6 +32,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/datasource"
 	"github.com/caoyingjunz/pixiu/pkg/controller/distribution"
 	"github.com/caoyingjunz/pixiu/pkg/controller/email"
+	"github.com/caoyingjunz/pixiu/pkg/controller/etcdbackup"
 	extensioncontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension"
 	"github.com/caoyingjunz/pixiu/pkg/controller/helm"
 	"github.com/caoyingjunz/pixiu/pkg/controller/node"
@@ -67,6 +68,7 @@ type PixiuInterface interface {
 	extensioncontroller.Getter
 	apps.Getter
 	clusterexpand.Getter
+	etcdbackup.Getter
 	upgrade.Getter
 }
 
@@ -104,6 +106,9 @@ func (p *pixiu) Access() access.Interface {
 }
 func (p *pixiu) Backup() backup.Interface {
 	return backup.New(p.cc, p.factory, p.Cluster(), p.Extension().ObjectStorage())
+}
+func (p *pixiu) EtcdBackup() etcdbackup.Interface {
+	return etcdbackup.New(p.cc, p.factory, p.Cluster(), p.Extension().ObjectStorage())
 }
 func (p *pixiu) ClusterExpand() clusterexpand.Interface {
 	return clusterexpand.New(p.cc, p.factory)
