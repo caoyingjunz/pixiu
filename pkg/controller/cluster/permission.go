@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"strings"
 	"time"
 
 	servererrors "github.com/caoyingjunz/pixiu/api/server/errors"
@@ -32,6 +33,8 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -500,25 +503,53 @@ func (c *cluster) addKubernetesRule(ctx context.Context, req *types.CreatePermis
 		return "", fmt.Errorf("创建 SA 失败: %w", err)
 	}
 
-	klog.Infof("creating ClusterRole")
-	if err := createClusterRole(ctx, req, kubeClient); err != nil {
-		return "", err
-	}
-
-	// 只读或者管理员，进行集群绑定
-	if req.PType == int(model.PermissionPTypeReadonly) || req.PType == int(model.PermissionPTypeAdmin) {
+	switch req.PType {
+	case int(model.PermissionPTypeReadonly):
+		// 只读：复用内置 pixiu-view（缺失则幂等补建），并做集群级绑定。
+		if err := ensurePixiuViewClusterRole(ctx, kubeClient); err != nil {
+			return "", err
+		}
 		if err := createClusterRoleBinding(ctx, req, kubeClient); err != nil {
 			return "", err
 		}
-	} else if req.PType == int(model.PermissionPTypeCustom) {
-		for _, ns := range req.TargetNamespaces {
-			klog.Infof("creating namespace(%s) RoleBinding", ns)
-			if err := createRoleBinding(ctx, req, kubeClient, ns); err != nil {
-				klog.Errorf("%v", err)
+	case int(model.PermissionPTypeAdmin):
+		// 管理员：复用内置 cluster-admin，仅做集群级绑定。
+		if err := createClusterRoleBinding(ctx, req, kubeClient); err != nil {
+			return "", err
+		}
+	case int(model.PermissionPTypeCustom):
+		// 自定义：按资源作用域拆分规则。
+		// 命名空间级规则走 ClusterRole A + 每 ns RoleBinding；集群级规则（namespaces/nodes 等）
+		// 命名空间级绑定无法覆盖，须走独立 ClusterRole B + 单个 ClusterRoleBinding（绑同一 SA）。
+		nsRules, clRules := splitRulesByScope(req.Rules, buildResourceScopeResolver(kubeClient))
+
+		if len(nsRules) > 0 {
+			klog.Infof("creating ClusterRole(%s) for namespaced rules", req.ClusterRoleName)
+			if err := createClusterRole(ctx, kubeClient, req.ClusterRoleName, nsRules); err != nil {
+				return "", err
+			}
+			for _, ns := range req.TargetNamespaces {
+				klog.Infof("creating namespace(%s) RoleBinding", ns)
+				if err := createRoleBinding(ctx, req, kubeClient, ns); err != nil {
+					klog.Errorf("%v", err)
+					return "", err
+				}
+			}
+		}
+
+		if len(clRules) > 0 {
+			roleName := clusterScopedRoleName(req.ClusterRoleName)
+			bindingName := clusterScopedBindingName(req.RoleBindingName)
+			klog.Infof("creating ClusterRole(%s) for cluster-scoped rules", roleName)
+			if err := createClusterRole(ctx, kubeClient, roleName, clRules); err != nil {
+				return "", err
+			}
+			if err := createClusterRoleBindingTo(ctx, kubeClient, bindingName, roleName, req.SAName, req.SANamespace); err != nil {
 				return "", err
 			}
 		}
-	} else {
+		// 两桶皆空的极端场景（validation 要求非空规则，理论不出现）：跳过对象创建，仍签发 token。
+	default:
 		return "", fmt.Errorf("不支持的 p_type: %d", req.PType)
 	}
 
@@ -580,6 +611,24 @@ func (c *cluster) deleteKubernetesRule(ctx context.Context, object *model.Permis
 					klog.Errorf("failed to delete RoleBindings(%s) in namespace(%s): %v", bindingName, targetNamespace, err)
 					errs = append(errs, err)
 				}
+			}
+		}
+
+		// 4. 删除集群级 ClusterRole B 与 ClusterRoleBinding B（拆分后新增，名称由已存储名称派生）
+		clusterRoleB := clusterScopedRoleName(name)
+		bindingB := clusterScopedBindingName(bindingName)
+		klog.Infof("deleting cluster-scoped ClusterRoleBinding(%s) for ClusterRole(%s)", bindingB, clusterRoleB)
+		if err = clientSet.RbacV1().ClusterRoleBindings().Delete(ctx, bindingB, metav1.DeleteOptions{}); err != nil {
+			if !apierrors.IsNotFound(err) {
+				klog.Errorf("failed to delete cluster-scoped ClusterRoleBinding(%s): %v", bindingB, err)
+				errs = append(errs, err)
+			}
+		}
+		klog.Infof("deleting cluster-scoped ClusterRole(%s)", clusterRoleB)
+		if err = clientSet.RbacV1().ClusterRoles().Delete(ctx, clusterRoleB, metav1.DeleteOptions{}); err != nil {
+			if !apierrors.IsNotFound(err) {
+				klog.Errorf("failed to delete cluster-scoped ClusterRole(%s): %v", clusterRoleB, err)
+				errs = append(errs, err)
 			}
 		}
 	} else {
@@ -672,13 +721,14 @@ func decodeStringSlice(raw string) []string {
 	return items
 }
 
-// 创建 ClusterRoleBinding（将 ClusterRole 绑定到 ServiceAccount，集群级）
+// 创建 ClusterRoleBinding（将 req.ClusterRoleName 绑定到 req.SAName，集群级）
 func createClusterRoleBinding(ctx context.Context, req *types.CreatePermissionRequest, clientSet kubernetes.Interface) error {
-	bindingName := req.RoleBindingName
-	clusterRoleName := req.ClusterRoleName
-	saName := req.SAName
-	saNamespace := req.SANamespace
+	return createClusterRoleBindingTo(ctx, clientSet, req.RoleBindingName, req.ClusterRoleName, req.SAName, req.SANamespace)
+}
 
+// createClusterRoleBindingTo 将指定 ClusterRole 绑定到指定 ServiceAccount（集群级）。
+// 已存在同名绑定则拒绝复用；绑定前校验目标 ClusterRole 存在，避免悬空绑定导致授权用户全部 403。
+func createClusterRoleBindingTo(ctx context.Context, clientSet kubernetes.Interface, bindingName, clusterRoleName, saName, saNamespace string) error {
 	_, err := clientSet.RbacV1().ClusterRoleBindings().Get(ctx, bindingName, metav1.GetOptions{})
 	if err == nil {
 		return fmt.Errorf("ClusterRoleBinding(%s) 已存在，拒绝复用", bindingName)
@@ -790,19 +840,14 @@ func ensurePixiuViewClusterRole(ctx context.Context, clientSet kubernetes.Interf
 	return nil
 }
 
-// 创建 ClusterRole
-// PType 0 只读：复用 pixiu-view，缺失时幂等补建
-// PType 1 自定义：用 req.Rules 创建
-// PType 2 管理员：复用内置 cluster-admin，无需创建
-func createClusterRole(ctx context.Context, req *types.CreatePermissionRequest, clientSet kubernetes.Interface) error {
-	if req.PType == int(model.PermissionPTypeReadonly) {
-		return ensurePixiuViewClusterRole(ctx, clientSet)
-	}
-	if req.PType != int(model.PermissionPTypeCustom) {
+// createClusterRole 创建名为 name 的 ClusterRole（rules 为空时跳过，不建空角色）。
+// 自定义授权按作用域拆分后，A（命名空间级）与 B（集群级）各调用一次。
+// 已存在同名 ClusterRole 则拒绝复用，避免误用他人角色。
+func createClusterRole(ctx context.Context, clientSet kubernetes.Interface, name string, rules []rbacv1.PolicyRule) error {
+	if len(rules) == 0 {
 		return nil
 	}
 
-	name := req.ClusterRoleName
 	_, err := clientSet.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
 	if err == nil {
 		return fmt.Errorf("ClusterRole(%s) 已存在，拒绝复用", name)
@@ -815,13 +860,140 @@ func createClusterRole(ctx context.Context, req *types.CreatePermissionRequest, 
 				"maintainer": "pixiu",
 			},
 		},
-		Rules: req.Rules,
+		Rules: rules,
 	}
 	_, err = clientSet.RbacV1().ClusterRoles().Create(ctx, clusterRole, metav1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("创建 ClusterRole 失败: %v", err)
 	}
 	return nil
+}
+
+// clusterScopedRoleName 返回集群级 ClusterRole B 的名称（由已存储的 ClusterRoleName 派生）。
+// UpdatePermission 重建 CreatePermissionRequest 时不带 UserId，故只能从已存储名称派生，保证增删改一致。
+func clusterScopedRoleName(clusterRoleName string) string {
+	return clusterRoleName + "-cluster"
+}
+
+// clusterScopedBindingName 返回集群级 ClusterRoleBinding B 的名称（由已存储的 RoleBindingName 派生）。
+func clusterScopedBindingName(rbName string) string {
+	return rbName + "-cluster"
+}
+
+// buildResourceScopeResolver 借助集群 discovery 构建「资源是否命名空间级」解析器。
+// 核心组 v1 归入 group ""，其余按 group/version 解析；跳过含 "/" 的子资源。
+// 分组发现失败（含 ErrGroupDiscoveryFailed 部分失败）时使用可用部分数据并告警；
+// 未发现的 group/resource 返回 (true, false) 交回退，由调用方保守按命名空间级处理。
+func buildResourceScopeResolver(client kubernetes.Interface) func(apiGroup, resource string) (bool, bool) {
+	scope := make(map[string]map[string]bool) // group -> resource -> namespaced
+	if client != nil {
+		lists, err := client.Discovery().ServerPreferredResources()
+		if err != nil {
+			var groupErr *discovery.ErrGroupDiscoveryFailed
+			if stderrors.As(err, &groupErr) {
+				klog.Warningf("discovery 部分分组失败，使用已发现的作用域数据: %v", err)
+			} else {
+				klog.Warningf("discovery 失败，集群级规则将保守回退为命名空间级: %v", err)
+			}
+		}
+		for _, list := range lists {
+			if list == nil {
+				continue
+			}
+			gv, gvErr := schema.ParseGroupVersion(list.GroupVersion)
+			if gvErr != nil {
+				continue
+			}
+			resources := scope[gv.Group]
+			if resources == nil {
+				resources = make(map[string]bool)
+				scope[gv.Group] = resources
+			}
+			for _, r := range list.APIResources {
+				if strings.Contains(r.Name, "/") {
+					continue // 跳过子资源，只记录顶级资源作用域
+				}
+				resources[r.Name] = r.Namespaced
+			}
+		}
+	}
+
+	return func(apiGroup, resource string) (bool, bool) {
+		if resources, ok := scope[apiGroup]; ok {
+			if namespaced, ok := resources[resource]; ok {
+				return namespaced, true
+			}
+		}
+		return true, false
+	}
+}
+
+// splitRulesByScope 按 K8s 资源作用域把自定义规则拆分为两桶：
+//   - namespacedRules：命名空间级资源（含通配 "*" 与 discovery 未知资源，保守归入），
+//     通过 ClusterRole A + 每命名空间 RoleBinding 下发；
+//   - clusterRules：集群级资源与非资源 URL，命名空间级绑定无法覆盖，须通过独立
+//     ClusterRole B + 单个 ClusterRoleBinding（绑同一 SA）下发。
+//
+// resolve 返回 (namespaced, known)；known=false 表示 discovery 未发现该资源，
+// 保守按命名空间级处理，绝不误放开到集群级。规则按 (桶, apiGroup) 聚合并保留首次出现顺序，
+// 避免跨 group 的作用域泄漏；Verbs 与 ResourceNames 原样保留。
+func splitRulesByScope(rules []rbacv1.PolicyRule,
+	resolve func(apiGroup, resource string) (namespaced bool, known bool),
+) (namespacedRules, clusterRules []rbacv1.PolicyRule) {
+	type bucketKey struct {
+		namespaced bool
+		group      string
+	}
+
+	for _, rule := range rules {
+		// 非资源 URL 只能集群级绑定（validation 已禁止通配 *）
+		if len(rule.NonResourceURLs) > 0 {
+			clusterRules = append(clusterRules, rbacv1.PolicyRule{
+				Verbs:           rule.Verbs,
+				NonResourceURLs: rule.NonResourceURLs,
+			})
+			continue
+		}
+
+		bucketResources := make(map[bucketKey][]string)
+		var keys []bucketKey // 保持 (桶, group) 首次出现顺序
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				base := resource
+				if idx := strings.IndexByte(base, '/'); idx >= 0 {
+					base = base[:idx] // 去掉子资源，用顶级资源判定作用域
+				}
+				namespaced := true
+				if base != "*" {
+					if ns, known := resolve(group, base); known {
+						namespaced = ns
+					}
+					// known 为假时保守归 namespaced
+				}
+				key := bucketKey{namespaced: namespaced, group: group}
+				if _, ok := bucketResources[key]; !ok {
+					keys = append(keys, key)
+				}
+				bucketResources[key] = append(bucketResources[key], resource)
+			}
+		}
+
+		for _, key := range keys {
+			pr := rbacv1.PolicyRule{
+				APIGroups:     []string{key.group},
+				Resources:     bucketResources[key],
+				Verbs:         rule.Verbs,
+				ResourceNames: rule.ResourceNames,
+			}
+			if key.namespaced {
+				namespacedRules = append(namespacedRules, pr)
+			} else {
+				clusterRules = append(clusterRules, pr)
+			}
+		}
+	}
+
+	return namespacedRules, clusterRules
 }
 
 // ensureServiceAccount 确保目标集群存在被授权用户专属的 ServiceAccount。
