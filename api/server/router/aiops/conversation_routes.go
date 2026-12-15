@@ -113,3 +113,26 @@ func (r *router) listConversations(c *gin.Context) {
 	}
 	httputils.SetSuccess(c, resp)
 }
+
+func (r *router) listConversationExecutions(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var (
+		idMeta     conversationMeta
+		listOption types.ListOptions
+		err        error
+	)
+	if err = httputils.ShouldBindAny(c, nil, &idMeta, nil); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err = httputils.BindListOptionsWithUser(c, &listOption); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if resp.Result, err = r.c.Aiops().Conversation().ListExecutions(c, idMeta.ConversationId, listOption); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.SetSuccess(c, resp)
+}

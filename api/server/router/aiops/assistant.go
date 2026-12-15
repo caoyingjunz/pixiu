@@ -78,6 +78,7 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 			{Method: "GET", RelativePath: "", Handler: r.listConversations, Description: "List conversations"},
 			{Method: "GET", RelativePath: "/current", Handler: r.getCurrentConversation, Description: "Get current conversation"},
 			{Method: "GET", RelativePath: "/:conversationId", Handler: r.getConversation, Description: "Get conversation"},
+			{Method: "GET", RelativePath: "/:conversationId/executions", Handler: r.listConversationExecutions, Description: "List conversation executions"},
 			{Method: "PUT", RelativePath: "/current", Handler: r.setCurrentConversation, Description: "Set current conversation"},
 		},
 	}

@@ -38,6 +38,7 @@ type Interface interface {
 	GetCurrent(ctx context.Context) (*types.Conversation, error)
 	SetCurrent(ctx context.Context, id int64) error
 	List(ctx context.Context, listOption types.ListOptions) (interface{}, error)
+	ListExecutions(ctx context.Context, conversationId int64, listOption types.ListOptions) (interface{}, error)
 }
 
 type controller struct {
@@ -186,6 +187,77 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 	pageResult.Items = items
 
 	return pageResult, nil
+}
+
+func (c *controller) ListExecutions(ctx context.Context, conversationId int64, listOption types.ListOptions) (interface{}, error) {
+	listOption.SetDefaultPageOption()
+
+	user, err := currentUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conversation, err := c.factory.Aiops().Conversation().Get(ctx, conversationId)
+	if err != nil {
+		klog.Errorf("failed to get conversation(%d): %v", conversationId, err)
+		return nil, apierrors.ErrServerInternal
+	}
+	if conversation == nil || (user.Role != model.RoleRoot && conversation.UserId != user.Id) {
+		return nil, apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
+	}
+
+	pageResult := types.PageResult{
+		PageRequest: types.PageRequest{
+			Page:  listOption.Page,
+			Limit: listOption.Limit,
+		},
+	}
+
+	opts := []db.Options{db.WithConversationId(conversationId)}
+	pageResult.Total, err = c.factory.Aiops().Execution().Count(ctx, opts...)
+	if err != nil {
+		klog.Errorf("failed to count executions for conversation(%d): %v", conversationId, err)
+		return nil, apierrors.ErrServerInternal
+	}
+
+	offset := (listOption.Page - 1) * listOption.Limit
+	opts = append(opts,
+		db.WithModifyOrderByDesc(),
+		db.WithOffset(offset),
+		db.WithLimit(listOption.Limit),
+	)
+	objects, err := c.factory.Aiops().Execution().List(ctx, opts...)
+	if err != nil {
+		klog.Errorf("failed to list executions for conversation(%d): %v", conversationId, err)
+		return nil, apierrors.ErrServerInternal
+	}
+
+	items := make([]types.Execution, 0, len(objects))
+	for i := range objects {
+		items = append(items, *executionToType(&objects[i]))
+	}
+	pageResult.Items = items
+
+	return pageResult, nil
+}
+
+func executionToType(object *model.Execution) *types.Execution {
+	return &types.Execution{
+		PixiuMeta: types.PixiuMeta{
+			Id:              object.Id,
+			ResourceVersion: object.ResourceVersion,
+		},
+		TimeMeta: types.TimeMeta{
+			GmtCreate:   object.GmtCreate,
+			GmtModified: object.GmtModified,
+		},
+		RequestId:    object.RequestId,
+		ToolName:     object.ToolName,
+		Arguments:    object.Arguments,
+		Output:       object.Output,
+		Success:      object.Success,
+		ErrorMessage: object.ErrorMessage,
+		Duration:     object.Duration,
+	}
 }
 
 func modelToType(object *model.Conversation) *types.Conversation {

@@ -141,6 +141,11 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 				klog.Warningf("failed to bind conversation(%d) to agent run(%d): %v", conversationID, runID, updErr)
 			}
 		}
+		if conversationID > 0 && conversationID != req.ConversationId {
+			if bindErr := c.factory.Aiops().Execution().BindConversation(ctx, getRequestIDFromContext(ctx), conversationID); bindErr != nil {
+				klog.Warningf("failed to bind conversation(%d) to executions: %v", conversationID, bindErr)
+			}
+		}
 	}
 
 	c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, nil, time.Since(startTime))

@@ -54,6 +54,19 @@ type Conversation struct {
 	History            string `json:"history"`
 }
 
+type Execution struct {
+	PixiuMeta `json:",inline"`
+	TimeMeta  `json:",inline"`
+
+	RequestId    string `json:"request_id"`
+	ToolName     string `json:"tool_name"`
+	Arguments    string `json:"arguments"`
+	Output       string `json:"output"`
+	Success      bool   `json:"success"`
+	ErrorMessage string `json:"error_message"`
+	Duration     int64  `json:"duration"`
+}
+
 type Message struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`
