@@ -56,6 +56,14 @@ type Config struct {
 
 	// Upgrade 自动升级配置（仅本地部署模式）；版本检测在主服务内运行，升级执行由独立 upgrade 进程完成
 	Upgrade UpgradeOptions `yaml:"upgrade"`
+
+	// AiopsGuard 控制 AIOps 运行时对工具输出的敏感信息脱敏与不可信数据封装；未配置时默认开启。
+	AiopsGuard *bool `yaml:"aiops_guard"`
+}
+
+// IsAiopsGuardEnabled 返回 AIOps 工具输出护栏是否启用；未配置时默认开启。
+func (c Config) IsAiopsGuardEnabled() bool {
+	return c.AiopsGuard == nil || *c.AiopsGuard
 }
 
 // UpgradeOptions 自动升级配置。

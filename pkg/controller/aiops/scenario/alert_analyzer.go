@@ -1,0 +1,227 @@
+/*
+Copyright 2026 The Pixiu Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// Package scenario implements builtin AIOps scenario agents (inspection,
+// alert analysis) that are driven by cron jobs and alert engine hooks.
+package scenario
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"k8s.io/klog/v2"
+
+	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
+	"github.com/caoyingjunz/pixiu/pkg/db"
+	"github.com/caoyingjunz/pixiu/pkg/db/model"
+)
+
+const (
+	// alertAnalysisAgentName must match the builtin agent seeded by the agent controller.
+	alertAnalysisAgentName = "alert_analysis"
+
+	alertAnalysisCooldown        = 10 * time.Minute
+	alertAnalysisTimeout         = 2 * time.Minute
+	alertAnalysisMaxFingerprints = 4096
+)
+
+// BuiltinRunner executes a builtin scenario agent on behalf of the platform.
+type BuiltinRunner interface {
+	RunBuiltin(ctx context.Context, name, input, triggerType, triggerRef, extraContext string) (*agentruntime.RunResult, error)
+}
+
+// AlertAnalyzer enriches fired alert events with an AI summary written back
+// to alert_events.ai_summary. Same-fingerprint events within the cooldown
+// window are skipped to reduce duplicate analysis.
+type AlertAnalyzer struct {
+	runner  BuiltinRunner
+	factory db.ShareDaoFactory
+
+	mu       sync.Mutex
+	inflight map[string]struct{}
+	recent   map[string]time.Time
+}
+
+func NewAlertAnalyzer(runner BuiltinRunner, factory db.ShareDaoFactory) *AlertAnalyzer {
+	return &AlertAnalyzer{
+		runner:   runner,
+		factory:  factory,
+		inflight: make(map[string]struct{}),
+		recent:   make(map[string]time.Time),
+	}
+}
+
+// AnalyzeEvent is invoked asynchronously by the alert engine after a new
+// event is created. It blocks until the analysis finishes or fails.
+func (a *AlertAnalyzer) AnalyzeEvent(ctx context.Context, event *model.AlertEvent) error {
+	if a == nil || a.runner == nil || a.factory == nil || event == nil {
+		return nil
+	}
+	if event.Id <= 0 || strings.TrimSpace(event.AiSummary) != "" {
+		return nil
+	}
+	cooldown := alertAnalysisCooldown
+	policy, err := a.factory.Aiops().AlertPolicy().Get(ctx)
+	if err != nil {
+		klog.Warningf("failed to load alert policy, using defaults: %v", err)
+		policy = nil
+	}
+	if policy != nil {
+		if !policy.Enabled {
+			klog.V(2).Infof("skip alert analysis for event(%d): alert AI policy disabled", event.Id)
+			return nil
+		}
+		if policy.CooldownWindow > 0 {
+			cooldown = time.Duration(policy.CooldownWindow) * time.Second
+		}
+	}
+	fingerprint := alertFingerprint(event)
+	if !a.acquire(fingerprint, cooldown) {
+		klog.V(2).Infof("skip alert analysis for event(%d): fingerprint %s in cooldown or inflight", event.Id, fingerprint)
+		return nil
+	}
+	defer a.release(fingerprint, cooldown)
+
+	runCtx, cancel := context.WithTimeout(ctx, alertAnalysisTimeout)
+	defer cancel()
+
+	result, err := a.runner.RunBuiltin(
+		runCtx,
+		alertAnalysisAgentName,
+		buildAlertAnalysisInput(event),
+		"alert",
+		fmt.Sprintf("alert_event:%d", event.Id),
+		"",
+	)
+	if err != nil {
+		return fmt.Errorf("run alert analysis agent for event(%d): %w", event.Id, err)
+	}
+	if result == nil {
+		return fmt.Errorf("alert analysis agent returned empty result for event(%d)", event.Id)
+	}
+	summary := strings.TrimSpace(result.Text)
+	if summary == "" {
+		klog.Warningf("alert analysis agent returned empty text for event(%d)", event.Id)
+		return nil
+	}
+	if err = a.factory.Alert().Event().UpdateSilent(runCtx, event.Id, map[string]interface{}{
+		"ai_summary": summary,
+	}); err != nil {
+		return fmt.Errorf("save ai summary for event(%d): %w", event.Id, err)
+	}
+	klog.V(2).Infof("saved ai summary for alert event(%d)", event.Id)
+	return nil
+}
+
+func (a *AlertAnalyzer) acquire(fingerprint string, cooldown time.Duration) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.inflight[fingerprint]; ok {
+		return false
+	}
+	if last, ok := a.recent[fingerprint]; ok && time.Since(last) < cooldown {
+		return false
+	}
+	a.inflight[fingerprint] = struct{}{}
+	return true
+}
+
+func (a *AlertAnalyzer) release(fingerprint string, cooldown time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.inflight, fingerprint)
+	a.recent[fingerprint] = time.Now()
+	a.pruneLocked(cooldown)
+}
+
+func (a *AlertAnalyzer) pruneLocked(cooldown time.Duration) {
+	if len(a.recent) <= alertAnalysisMaxFingerprints {
+		return
+	}
+	now := time.Now()
+	for key, last := range a.recent {
+		if now.Sub(last) >= cooldown {
+			delete(a.recent, key)
+		}
+	}
+	if len(a.recent) <= alertAnalysisMaxFingerprints {
+		return
+	}
+	var oldestKey string
+	var oldestTime time.Time
+	first := true
+	for key, last := range a.recent {
+		if first || last.Before(oldestTime) {
+			oldestKey = key
+			oldestTime = last
+			first = false
+		}
+	}
+	if oldestKey != "" {
+		delete(a.recent, oldestKey)
+	}
+}
+
+func alertFingerprint(event *model.AlertEvent) string {
+	return fmt.Sprintf("%d|%d|%s|%s|%s",
+		event.RuleId,
+		event.ClusterId,
+		event.ResourceType,
+		event.ResourceNamespace,
+		event.ResourceName,
+	)
+}
+
+func buildAlertAnalysisInput(event *model.AlertEvent) string {
+	var b strings.Builder
+	b.WriteString("告警事件已触发，请分析该告警并输出排查建议。\n")
+	fmt.Fprintf(&b, "- 事件ID: %d\n", event.Id)
+	fmt.Fprintf(&b, "- 规则: %s (ID=%d)\n", event.RuleName, event.RuleId)
+	fmt.Fprintf(&b, "- 严重级别: %s\n", alertSeverityLabel(event.Severity))
+	fmt.Fprintf(&b, "- 资源类型: %s\n", event.ResourceType)
+	fmt.Fprintf(&b, "- 资源命名空间: %s\n", event.ResourceNamespace)
+	fmt.Fprintf(&b, "- 资源名称: %s\n", event.ResourceName)
+	fmt.Fprintf(&b, "- 集群ID: %d\n", event.ClusterId)
+	fmt.Fprintf(&b, "- 触发值: %s\n", event.TriggerValue)
+	if expr := strings.TrimSpace(event.TriggerExpr); expr != "" {
+		fmt.Fprintf(&b, "- 触发表达式: %s\n", expr)
+	}
+	if labels := strings.TrimSpace(event.Labels); labels != "" {
+		fmt.Fprintf(&b, "- 标签: %s\n", labels)
+	}
+	if annotations := strings.TrimSpace(event.Annotations); annotations != "" {
+		fmt.Fprintf(&b, "- 注解: %s\n", annotations)
+	}
+	return b.String()
+}
+
+func alertSeverityLabel(severity model.AlertSeverity) string {
+	switch severity {
+	case model.AlertSeverityInfo:
+		return "info"
+	case model.AlertSeverityWarning:
+		return "warning"
+	case model.AlertSeverityCritical:
+		return "critical"
+	case model.AlertSeverityEmergency:
+		return "emergency"
+	default:
+		return fmt.Sprintf("unknown(%d)", severity)
+	}
+}

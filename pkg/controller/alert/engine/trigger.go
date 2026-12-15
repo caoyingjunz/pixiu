@@ -94,6 +94,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 		if err != nil {
 			return err
 		}
+		notifyEventAnalyzers(event)
 		if t.durationSatisfied(event, trigger.Duration) {
 			klog.Infof("alert rule(%d:%s) resource(%s/%s): duration already satisfied, sending first notification for event(%d)",
 				rule.Id, rule.Name, resourceType, resourceName, event.Id)
@@ -127,6 +128,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 	}
 	klog.Infof("alert rule(%d:%s) resource(%s/%s): fired immediately, event(%d) created",
 		rule.Id, rule.Name, resourceType, resourceName, event.Id)
+	notifyEventAnalyzers(event)
 	return t.notify.EnqueueForEvent(ctx, rule, event, false)
 }
 

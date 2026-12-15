@@ -124,7 +124,7 @@ var defaultDistributionCatalog = []struct {
 	},
 }
 
-var defaultAIProviderCatalog = []pixiuModel.AIProvider{
+var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 	{
 		Name:        "openai",
 		BaseURL:     "https://api.openai.com",
@@ -193,7 +193,7 @@ func (o *Options) BootstrapPreRouter() error {
 	if err := o.bootstrapRootUser(ctx); err != nil {
 		return err
 	}
-	if err := o.bootstrapAIProviders(ctx); err != nil {
+	if err := o.bootstrapAiopsProviders(ctx); err != nil {
 		return err
 	}
 	// 初始化操作系统
@@ -339,10 +339,10 @@ func (o *Options) BootstrapPostRouter(ctx context.Context) error {
 	return nil
 }
 
-func (o *Options) bootstrapAIProviders(ctx context.Context) error {
-	for i := range defaultAIProviderCatalog {
-		provider := defaultAIProviderCatalog[i]
-		if err := o.Factory.Assistant().Provider().EnsureBuiltin(ctx, &provider); err != nil {
+func (o *Options) bootstrapAiopsProviders(ctx context.Context) error {
+	for i := range defaultAiopsProviderCatalog {
+		provider := defaultAiopsProviderCatalog[i]
+		if err := o.Factory.Aiops().Provider().EnsureBuiltin(ctx, &provider); err != nil {
 			return fmt.Errorf("failed to initialize ai provider %s: %v", provider.Name, err)
 		}
 	}
