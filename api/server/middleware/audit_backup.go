@@ -36,10 +36,18 @@ func captureBackupAuditHint(c *gin.Context, factory db.ShareDaoFactory, body []b
 	if c == nil || c.Request == nil || c.Request.URL == nil {
 		return backupAuditHint{}
 	}
-	if !strings.HasPrefix(c.Request.URL.Path, "/pixiu/backup") {
+	path := c.Request.URL.Path
+	switch {
+	case strings.HasPrefix(path, "/pixiu/backup"):
+		return captureVeleroAuditHint(c, factory, body)
+	case strings.Contains(path, "/etcd-backup/"):
+		return captureEtcdAuditHint(c, factory, body)
+	default:
 		return backupAuditHint{}
 	}
+}
 
+func captureVeleroAuditHint(c *gin.Context, factory db.ShareDaoFactory, body []byte) backupAuditHint {
 	ctx := c.Request.Context()
 	hint := backupAuditHint{}
 	if planID := parseIntParam(c, "planId"); planID > 0 {
@@ -68,7 +76,7 @@ func captureBackupAuditHint(c *gin.Context, factory db.ShareDaoFactory, body []b
 		}
 	}
 
-	name, clusterID := extractBackupBodyHint(body)
+	name, clusterID, _ := extractBackupBodyHint(body)
 	if hint.ResourceName == "" {
 		hint.ResourceName = name
 	}
@@ -78,23 +86,53 @@ func captureBackupAuditHint(c *gin.Context, factory db.ShareDaoFactory, body []b
 	return hint
 }
 
-func extractBackupBodyHint(body []byte) (string, int64) {
+func captureEtcdAuditHint(c *gin.Context, factory db.ShareDaoFactory, body []byte) backupAuditHint {
+	ctx := c.Request.Context()
+	hint := backupAuditHint{}
+	clusterID := parseIntParam(c, "clusterId")
+	if factory == nil || clusterID <= 0 {
+		return hint
+	}
+	hint.Cluster = clusterNameByID(ctx, factory, clusterID)
+	if recordID := parseIntParam(c, "recordId"); recordID > 0 {
+		hint.ResourceID = recordID
+		if record, err := factory.Backup().EtcdRecord().Get(ctx, recordID); err == nil && record != nil && record.SourceClusterId == clusterID {
+			hint.ResourceName = firstNonEmpty(strings.TrimSpace(record.Name), record.ObjectKey)
+		}
+		return hint
+	}
+	name, _, planID := extractBackupBodyHint(body)
+	hint.ResourceID = parseIntParam(c, "planId")
+	if hint.ResourceID == 0 {
+		hint.ResourceID = planID
+	}
+	hint.ResourceName = name
+	if hint.ResourceID > 0 && hint.ResourceName == "" {
+		if plan, err := factory.Backup().EtcdPlan().Get(ctx, hint.ResourceID); err == nil && plan != nil && plan.SourceClusterId == clusterID {
+			hint.ResourceName = plan.Name
+		}
+	}
+	return hint
+}
+
+func extractBackupBodyHint(body []byte) (string, int64, int64) {
 	if len(body) == 0 {
-		return "", 0
+		return "", 0, 0
 	}
 	var obj struct {
 		Name            string `json:"name"`
+		PlanId          int64  `json:"plan_id"`
 		SourceClusterID int64  `json:"source_cluster_id"`
 		TargetClusterID int64  `json:"target_cluster_id"`
 	}
 	if err := json.Unmarshal(body, &obj); err != nil {
-		return "", 0
+		return "", 0, 0
 	}
 	clusterID := obj.SourceClusterID
 	if clusterID <= 0 {
 		clusterID = obj.TargetClusterID
 	}
-	return strings.TrimSpace(obj.Name), clusterID
+	return strings.TrimSpace(obj.Name), clusterID, obj.PlanId
 }
 
 func clusterNameByID(ctx context.Context, factory db.ShareDaoFactory, id int64) string {

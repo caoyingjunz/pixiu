@@ -216,6 +216,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 		jobmanager.NewAgentSyncer(o.Factory),
 		jobmanager.NewTunnelSyncer(o.Factory),
 		jobmanager.NewCronHpaEvaluator(o.Controller.Extension().Autoscaling()),
+		jobmanager.EtcdBackupEvaluator(o.Controller.EtcdBackup().EvaluateOnce),
 		o.AlertEvaluator,
 	}
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {

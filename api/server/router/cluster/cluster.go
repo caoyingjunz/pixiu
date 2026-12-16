@@ -122,4 +122,22 @@ func (cr *clusterRouter) initRoutes(ginEngine *gin.Engine) {
 		},
 	}
 	expansionGroup.Register(ginEngine.Group("/pixiu/clusters"), cr.c.APIResource())
+
+	etcdBackupGroup := &apiregistry.Group{
+		Name:    "ETCD备份",
+		BaseURL: "/pixiu/clusters",
+		Entries: []apiregistry.RouteEntry{
+			{Method: "GET", RelativePath: "/:clusterId/etcd-backup/plans", Handler: cr.listEtcdBackupPlans, Description: "etcd 备份计划列表"},
+			{Method: "POST", RelativePath: "/:clusterId/etcd-backup/plans", Handler: cr.createEtcdBackupPlan, Description: "创建 etcd 备份计划"},
+			{Method: "GET", RelativePath: "/:clusterId/etcd-backup/plans/:planId", Handler: cr.getEtcdBackupPlan, Description: "查看 etcd 备份计划"},
+			{Method: "PUT", RelativePath: "/:clusterId/etcd-backup/plans/:planId", Handler: cr.updateEtcdBackupPlan, Description: "更新 etcd 备份计划"},
+			{Method: "DELETE", RelativePath: "/:clusterId/etcd-backup/plans/:planId", Handler: cr.deleteEtcdBackupPlan, Description: "删除 etcd 备份计划"},
+			{Method: "GET", RelativePath: "/:clusterId/etcd-backup/backups", Handler: cr.listEtcdBackups, Description: "etcd 备份记录"},
+			{Method: "POST", RelativePath: "/:clusterId/etcd-backup/backups", Handler: cr.createEtcdBackup, Description: "立即备份 etcd"},
+			{Method: "DELETE", RelativePath: "/:clusterId/etcd-backup/backups/:recordId", Handler: cr.deleteEtcdBackup, Description: "删除 etcd 备份"},
+			{Method: "GET", RelativePath: "/:clusterId/etcd-backup/backups/:recordId/download", Handler: cr.downloadEtcdBackup, Description: "下载 etcd 备份"},
+			{Method: "GET", RelativePath: "/:clusterId/etcd-backup/certs", Handler: cr.getEtcdBackupCerts, Description: "读取控制面节点 etcd 证书"},
+		},
+	}
+	etcdBackupGroup.Register(ginEngine.Group("/pixiu/clusters"), cr.c.APIResource())
 }
