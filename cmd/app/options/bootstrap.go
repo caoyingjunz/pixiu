@@ -339,20 +339,7 @@ func (o *Options) BootstrapPostRouter(ctx context.Context) error {
 	return nil
 }
 
-// legacyAiopsProviderNames 旧小写内置名称 → 新品牌名称，服务启动时原地重命名（保留 provider id）
-var legacyAiopsProviderNames = map[string]string{
-	"openai":      "OpenAI",
-	"deepseek":    "DeepSeek",
-	"siliconflow": "SiliconFlow",
-	"zhipu":       "Zhipu",
-}
-
 func (o *Options) bootstrapAiopsProviders(ctx context.Context) error {
-	for oldName, newName := range legacyAiopsProviderNames {
-		if err := o.Factory.Aiops().Provider().RenameBuiltin(ctx, oldName, newName); err != nil {
-			return fmt.Errorf("failed to rename ai provider %s: %v", oldName, err)
-		}
-	}
 	for i := range defaultAiopsProviderCatalog {
 		provider := defaultAiopsProviderCatalog[i]
 		if err := o.Factory.Aiops().Provider().EnsureBuiltin(ctx, &provider); err != nil {

@@ -106,6 +106,17 @@ func WithAiopsApprovalRunId(runId int64) Options {
 	return WithAiopsRunId(runId)
 }
 
+// WithAiopsAgentVisibility applies agent visibility: root sees all agents,
+// other users see builtin agents or agents they created.
+func WithAiopsAgentVisibility(isRoot bool, userId int64) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if isRoot {
+			return tx
+		}
+		return tx.Where("builtin = ? OR user_id = ?", true, userId)
+	}
+}
+
 func WithAiopsAgentScenario(scenario string) Options {
 	return func(tx *gorm.DB) *gorm.DB {
 		if scenario == "" {

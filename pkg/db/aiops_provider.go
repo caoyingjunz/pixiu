@@ -30,7 +30,6 @@ import (
 type AiopsProviderInterface interface {
 	Create(ctx context.Context, object *model.AiopsProvider) (*model.AiopsProvider, error)
 	EnsureBuiltin(ctx context.Context, object *model.AiopsProvider) error
-	RenameBuiltin(ctx context.Context, oldName, newName string) error
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
 	Delete(ctx context.Context, id int64) error
 	Get(ctx context.Context, id int64) (*model.AiopsProvider, error)
@@ -64,20 +63,6 @@ func (a *aiProvider) EnsureBuiltin(ctx context.Context, object *model.AiopsProvi
 		Columns:   []clause.Column{{Name: "name"}},
 		DoUpdates: clause.Assignments(map[string]interface{}{"builtin": true}),
 	}).Create(object).Error
-}
-
-// RenameBuiltin 原地重命名内置 Provider，保留原有 ID 及账号引用；若目标名称已被占用则跳过。
-func (a *aiProvider) RenameBuiltin(ctx context.Context, oldName, newName string) error {
-	var existing int64
-	if err := a.db.WithContext(ctx).Model(&model.AiopsProvider{}).Where("name = ?", newName).Count(&existing).Error; err != nil {
-		return err
-	}
-	if existing > 0 {
-		return nil
-	}
-	return a.db.WithContext(ctx).Model(&model.AiopsProvider{}).
-		Where("name = ? AND builtin = ?", oldName, true).
-		Updates(map[string]interface{}{"name": newName, "gmt_modified": time.Now()}).Error
 }
 
 func (a *aiProvider) Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error {

@@ -26,7 +26,6 @@ import (
 
 	"github.com/gin-contrib/requestid"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
@@ -260,13 +259,10 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 	opts := []db.Options{
 		db.WithNameLike(listOption.NameSelector),
 		db.WithAiopsAgentScenario(listOption.Scenario),
-		agentVisibilityOption(user),
+		db.WithAiopsAgentVisibility(user.Role == model.RoleRoot, user.Id),
 	}
 	if listOption.Enabled != nil {
-		enabled := *listOption.Enabled
-		opts = append(opts, func(tx *gorm.DB) *gorm.DB {
-			return tx.Where("enabled = ?", enabled)
-		})
+		opts = append(opts, db.WithEnabled(*listOption.Enabled))
 	}
 	if user.Role == model.RoleRoot && listOption.UserId != 0 {
 		opts = append(opts, db.WithUser(listOption.UserId))
@@ -436,9 +432,7 @@ func (c *controller) GetRun(ctx context.Context, runId int64) (*types.AiopsAgent
 		klog.Errorf("failed to list agent steps for run(%d): %v", runId, err)
 		return nil, apierrors.ErrServerInternal
 	}
-	approvals, err := c.factory.Aiops().Approval().List(ctx, db.WithAiopsRunId(runId), func(tx *gorm.DB) *gorm.DB {
-		return tx.Order("id ASC")
-	})
+	approvals, err := c.factory.Aiops().Approval().List(ctx, db.WithAiopsRunId(runId), db.WithOrderByASC())
 	if err != nil {
 		klog.Errorf("failed to list agent approvals for run(%d): %v", runId, err)
 		return nil, apierrors.ErrServerInternal
@@ -865,15 +859,6 @@ func canReadRun(user *model.User, run *model.AiopsAgentRun) bool {
 		return true
 	}
 	return run.UserId == user.Id
-}
-
-func agentVisibilityOption(user *model.User) db.Options {
-	return func(tx *gorm.DB) *gorm.DB {
-		if user.Role == model.RoleRoot {
-			return tx
-		}
-		return tx.Where("builtin = ? OR user_id = ?", true, user.Id)
-	}
 }
 
 func requestIDFromContext(ctx context.Context) string {
