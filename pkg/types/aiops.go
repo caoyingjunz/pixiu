@@ -170,6 +170,10 @@ type AiopsRespondRequest struct {
 	Input          string `json:"input" binding:"required"`
 }
 
+type UpdateConversationRequest struct {
+	Title string `json:"title" binding:"required"`
+}
+
 type MCPServer struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`

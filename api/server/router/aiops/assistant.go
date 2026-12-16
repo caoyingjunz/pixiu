@@ -80,6 +80,7 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 			{Method: "GET", RelativePath: "/:conversationId", Handler: r.getConversation, Description: "Get conversation"},
 			{Method: "GET", RelativePath: "/:conversationId/executions", Handler: r.listConversationExecutions, Description: "List conversation executions"},
 			{Method: "PUT", RelativePath: "/current", Handler: r.setCurrentConversation, Description: "Set current conversation"},
+			{Method: "PUT", RelativePath: "/:conversationId", Handler: r.updateConversation, Description: "Update conversation title"},
 		},
 	}
 	conversationGroup.Register(ginEngine.Group(conversationBaseURL), r.c.APIResource())
@@ -108,7 +109,6 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 	r.initAgentRoutes(ginEngine)
 	r.initAlertPolicyRoutes(ginEngine)
 	r.initDiagnosticRoutes(ginEngine)
-	r.initKBRoutes(ginEngine)
 	r.initRcaRoutes(ginEngine)
 	r.initQuotaRoutes(ginEngine)
 }

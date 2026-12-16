@@ -348,7 +348,7 @@ func buildRcaInput(
 	sourceRun *model.AiopsAgentRun,
 ) string {
 	var b strings.Builder
-	b.WriteString("请对以下集群问题做根因分析（RCA），优先调用只读工具（query_resources/get_events/query_metrics/get_pod_logs/run_diagnostic/search_runbook）收集证据。\n")
+	b.WriteString("请对以下集群问题做根因分析（RCA），优先调用只读工具（query_resources/get_events/query_metrics/get_pod_logs/run_diagnostic）收集证据。\n")
 	fmt.Fprintf(&b, "集群: %s\n", cluster.Name)
 	if problem != "" {
 		fmt.Fprintf(&b, "问题描述: %s\n", problem)
@@ -379,8 +379,8 @@ func buildRcaInput(
 		}
 	}
 	b.WriteString("\n输出要求：必须只输出一个 JSON 对象，字段如下：\n")
-	b.WriteString(`{"conclusion":"总体结论","root_cause":"根本原因","evidence_chain":[{"source":"tool|kb|event","ref":"引用","tool":"工具名","detail":"证据细节"}],"timeline":["时间线事件"],"confidence":"high|medium|low"}`)
-	b.WriteString("\n证据链必须引用工具调用或知识库检索到的具体证据；时间线按发生顺序列出关键事件；置信度只能是 high、medium 或 low。\n")
+	b.WriteString(`{"conclusion":"总体结论","root_cause":"根本原因","evidence_chain":[{"source":"tool|event","ref":"引用","tool":"工具名","detail":"证据细节"}],"timeline":["时间线事件"],"confidence":"high|medium|low"}`)
+	b.WriteString("\n证据链必须引用工具调用得到的具体证据；时间线按发生顺序列出关键事件；置信度只能是 high、medium 或 low。\n")
 	return b.String()
 }
 

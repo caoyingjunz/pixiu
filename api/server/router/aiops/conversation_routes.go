@@ -31,6 +31,25 @@ type currentConversationRequest struct {
 	ConversationId int64 `json:"conversation_id"`
 }
 
+func (r *router) updateConversation(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var (
+		idMeta conversationMeta
+		req    types.UpdateConversationRequest
+		err    error
+	)
+	if err = httputils.ShouldBindAny(c, &req, &idMeta, nil); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err = r.c.Aiops().Conversation().Rename(c, idMeta.ConversationId, req.Title); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.SetSuccess(c, resp)
+}
+
 func (r *router) deleteConversation(c *gin.Context) {
 	resp := httputils.NewResponse()
 

@@ -22,8 +22,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-contrib/requestid"
 	"github.com/gin-gonic/gin"
@@ -134,6 +136,9 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		})
 	} else {
 		conversationID = persistedConversationID
+		if conversation == nil {
+			c.maybeGenerateConversationTitle(provider, account, conversationID, req.Input, text)
+		}
 		if runID > 0 && conversationID != req.ConversationId {
 			if updErr := c.factory.Aiops().AgentRun().UpdateSilent(ctx, runID, map[string]interface{}{
 				"conversation_id": conversationID,
@@ -297,6 +302,160 @@ func (c *controller) getConversation(ctx context.Context, conversationId int64) 
 	return object, nil
 }
 
+const (
+	maxConversationTitleRunes    = 30
+	maxLLMConversationTitleRunes = 20
+)
+
+var conversationCodeFencePattern = regexp.MustCompile("(?s)```.*?```")
+
+func extractConversationQuestion(input string) string {
+	text := strings.TrimSpace(input)
+	if strings.HasPrefix(text, "这是一个连续对话场景") {
+		if marker := strings.LastIndex(text, "用户问题: "); marker >= 0 {
+			text = strings.TrimSpace(text[marker+len("用户问题: "):])
+		}
+	}
+	return text
+}
+
+func trimConversationTitlePunctuation(text string) string {
+	text = strings.TrimSpace(text)
+	return strings.TrimSpace(strings.TrimRight(text, "。.!！?？;；:：,，"))
+}
+
+func firstConversationSentence(text string) string {
+	for i, r := range text {
+		switch r {
+		case '。', '！', '？', '!', '?', ';', '；':
+			end := i + utf8.RuneLen(r)
+			if end < len(text) {
+				return strings.TrimSpace(text[:end])
+			}
+		}
+	}
+	return text
+}
+
+func truncateConversationTitle(text string, max int) string {
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max]) + "…"
+}
+
+// buildConversationTitle 规则兜底的会话标题：剥离连续对话包装与代码块，取首句，
+// 按 rune 安全截断（避免按字节截断中文产生非法 UTF-8）。
+func buildConversationTitle(input string) string {
+	text := extractConversationQuestion(input)
+	text = conversationCodeFencePattern.ReplaceAllString(text, " ")
+	text = strings.Join(strings.Fields(text), " ")
+	text = firstConversationSentence(text)
+	text = trimConversationTitlePunctuation(text)
+	if text == "" {
+		return "新对话"
+	}
+	return truncateConversationTitle(text, maxConversationTitleRunes)
+}
+
+func normalizeGeneratedConversationTitle(raw string) string {
+	text := strings.TrimSpace(raw)
+	for _, line := range strings.Split(text, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			text = trimmed
+			break
+		}
+	}
+	text = strings.Trim(text, "\"'“”‘’「」『』《》`*# ")
+	text = strings.Join(strings.Fields(text), " ")
+	text = trimConversationTitlePunctuation(text)
+	if text == "" {
+		return ""
+	}
+	return truncateConversationTitle(text, maxLLMConversationTitleRunes)
+}
+
+func (c *controller) generateConversationTitle(ctx context.Context, provider *model.AiopsProvider, account *model.AiopsAccount, input, output string) (string, error) {
+	if provider == nil || account == nil {
+		return "", fmt.Errorf("provider or account is nil")
+	}
+	protocol := llm.NormalizeProtocol(provider.Protocol)
+	endpoint, err := llm.ResolveEndpoint(protocol, provider.BaseURL)
+	if err != nil {
+		return "", err
+	}
+	modelName := account.ModelName
+	if modelName == "" {
+		modelName = "default"
+	}
+	client := &llm.Client{
+		HTTPClient:     c.client,
+		Protocol:       protocol,
+		Endpoint:       endpoint,
+		APIKey:         account.APIKey,
+		Model:          modelName,
+		MaxTokens:      64,
+		RequestTimeout: 15 * time.Second,
+		MaxAttempts:    1,
+	}
+	question := truncateConversationTitle(extractConversationQuestion(input), 800)
+	reply := truncateConversationTitle(strings.Join(strings.Fields(output), " "), 800)
+	messages := []llm.ChatMessage{
+		{
+			Role:    "system",
+			Content: "你是会话标题生成器。请根据用户与助手的首轮对话，提炼一个简洁的中文会话标题，不超过20个汉字；只输出标题本身，不要引号、书名号、标点或解释。",
+		},
+		{
+			Role:    "user",
+			Content: fmt.Sprintf("用户问题：%s\n助手回复：%s", question, reply),
+		},
+	}
+	turn, err := client.Stream(ctx, messages, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	if turn == nil {
+		return "", nil
+	}
+	return normalizeGeneratedConversationTitle(turn.Text), nil
+}
+
+// maybeGenerateConversationTitle 首轮结束后异步用模型生成简短会话标题并回写；
+// 失败时保留规则兜底标题，不阻塞/不影响回答返回。
+func (c *controller) maybeGenerateConversationTitle(provider *model.AiopsProvider, account *model.AiopsAccount, conversationID int64, input, output string) {
+	if provider == nil || account == nil || conversationID <= 0 || strings.TrimSpace(output) == "" {
+		return
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				klog.Errorf("panic while generating conversation title for conversation(%d): %v", conversationID, r)
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		title, err := c.generateConversationTitle(ctx, provider, account, input, output)
+		if err != nil {
+			klog.Warningf("failed to generate conversation title for conversation(%d): %v", conversationID, err)
+			return
+		}
+		if title == "" {
+			return
+		}
+		object, err := c.factory.Aiops().Conversation().Get(ctx, conversationID)
+		if err != nil || object == nil {
+			if err != nil {
+				klog.Warningf("failed to load conversation(%d) for title update: %v", conversationID, err)
+			}
+			return
+		}
+		if err = c.factory.Aiops().Conversation().Update(ctx, object.Id, object.ResourceVersion, map[string]interface{}{"title": title}); err != nil {
+			klog.Warningf("failed to update conversation(%d) title: %v", conversationID, err)
+		}
+	}()
+}
+
 func (c *controller) persistConversation(
 	ctx context.Context,
 	provider *model.AiopsProvider,
@@ -317,10 +476,7 @@ func (c *controller) persistConversation(
 	}
 
 	if conversation == nil {
-		title := strings.TrimSpace(input)
-		if len(title) > 120 {
-			title = title[:120]
-		}
+		title := buildConversationTitle(input)
 		object, err := c.factory.Aiops().Conversation().Create(ctx, &model.Conversation{
 			UserId:             userID,
 			ProviderId:         provider.Id,

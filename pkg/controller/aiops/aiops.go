@@ -32,7 +32,6 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/approval"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/conversation"
 	diagnosticctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/diagnostic"
-	kbctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/kb"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/mcpserver"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/message"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/provider"
@@ -59,7 +58,6 @@ type Interface interface {
 	Approval() approval.Interface
 	AlertPolicy() alertpolicy.Interface
 	Diagnostic() diagnosticctrl.Interface
-	KB() kbctrl.Interface
 	Rca() rcactrl.Interface
 	Quota() quotactrl.Interface
 }
@@ -80,7 +78,6 @@ type controller struct {
 	approval     approval.Interface
 	alertPolicy  alertpolicy.Interface
 	diagnostic   diagnosticctrl.Interface
-	kb           kbctrl.Interface
 	rca          rcactrl.Interface
 	quota        quotactrl.Interface
 }
@@ -119,7 +116,6 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 		approval:     approval.New(cfg, f),
 		alertPolicy:  alertpolicy.New(cfg, f),
 		diagnostic:   diagnosticctrl.New(cfg, f),
-		kb:           kbctrl.New(cfg, f),
 		rca:          rcactrl.New(cfg, f, agentCtrl),
 		quota:        quotactrl.New(cfg, f),
 	}
@@ -163,10 +159,6 @@ func (c *controller) AlertPolicy() alertpolicy.Interface {
 
 func (c *controller) Diagnostic() diagnosticctrl.Interface {
 	return c.diagnostic
-}
-
-func (c *controller) KB() kbctrl.Interface {
-	return c.kb
 }
 
 func (c *controller) Rca() rcactrl.Interface {

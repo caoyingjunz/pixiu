@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"k8s.io/klog/v2"
 
@@ -34,6 +35,7 @@ import (
 
 type Interface interface {
 	Delete(ctx context.Context, id int64) error
+	Rename(ctx context.Context, id int64, title string) error
 	Get(ctx context.Context, id int64) (*types.Conversation, error)
 	GetCurrent(ctx context.Context) (*types.Conversation, error)
 	SetCurrent(ctx context.Context, id int64) error
@@ -56,6 +58,40 @@ func currentUser(ctx context.Context) (*model.User, error) {
 		return nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
 	}
 	return user, nil
+}
+
+const maxManualConversationTitleRunes = 60
+
+func (c *controller) Rename(ctx context.Context, id int64, title string) error {
+	user, err := currentUser(ctx)
+	if err != nil {
+		return err
+	}
+	normalized := strings.Join(strings.Fields(strings.TrimSpace(title)), " ")
+	if normalized == "" {
+		return apierrors.NewError(fmt.Errorf("title is required"), http.StatusBadRequest)
+	}
+	if runes := []rune(normalized); len(runes) > maxManualConversationTitleRunes {
+		normalized = string(runes[:maxManualConversationTitleRunes])
+	}
+	object, err := c.factory.Aiops().Conversation().Get(ctx, id)
+	if err != nil {
+		klog.Errorf("failed to get conversation(%d): %v", id, err)
+		return apierrors.ErrServerInternal
+	}
+	if object == nil || (user.Role != model.RoleRoot && object.UserId != user.Id) {
+		return apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
+	}
+	if err = c.factory.Aiops().Conversation().Update(ctx, object.Id, object.ResourceVersion, map[string]interface{}{
+		"title": normalized,
+	}); err != nil {
+		if utilerrors.IsRecordNotFound(err) {
+			return apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
+		}
+		klog.Errorf("failed to rename conversation(%d): %v", id, err)
+		return apierrors.ErrServerInternal
+	}
+	return nil
 }
 
 func (c *controller) Delete(ctx context.Context, id int64) error {
@@ -118,6 +154,14 @@ func (c *controller) SetCurrent(ctx context.Context, id int64) error {
 	user, err := currentUser(ctx)
 	if err != nil {
 		return err
+	}
+	// id<=0 表示新建会话 / 取消当前会话：直接清空当前用户的 is_current 标记
+	if id <= 0 {
+		if err = c.factory.Aiops().Conversation().SetCurrent(ctx, user.Id, 0); err != nil {
+			klog.Errorf("failed to clear current conversation: %v", err)
+			return apierrors.ErrServerInternal
+		}
+		return nil
 	}
 	object, err := c.factory.Aiops().Conversation().Get(ctx, id)
 	if err != nil {

@@ -486,7 +486,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 	builtins := []model.AiopsAgent{
 		{
 			Name:           BuiltinAgentAssistant,
-			Description:    "Pixiu 平台内置 Kubernetes 运维助手智能体",
+			Description:    "Pixiu 容器平台内置智能助手（小P）",
 			Version:        1,
 			Scenario:       model.AgentScenarioAssistant,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioAssistant),
@@ -537,7 +537,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioRCA,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioRCA),
-			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","search_runbook","run_diagnostic"]`,
+			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","run_diagnostic"]`,
 			Triggers:       `[]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -553,7 +553,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioChange,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioChange),
-			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","describe_change","search_runbook","run_diagnostic"]`,
+			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","describe_change","run_diagnostic"]`,
 			Triggers:       `[]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -569,7 +569,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioCapacity,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioCapacity),
-			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","search_runbook","run_diagnostic"]`,
+			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","run_diagnostic"]`,
 			Triggers:       `[]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -587,6 +587,29 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			return fmt.Errorf("check builtin agent %s: %w", item.Name, err)
 		}
 		if len(existing) > 0 {
+			updates := map[string]interface{}{}
+			// 内置助手默认身份/提示词升级：仅当存量仍为旧默认提示词时同步，避免覆盖用户自定义
+			if item.Name == BuiltinAgentAssistant &&
+				(strings.Contains(existing[0].SystemPrompt, "你是 Pixiu 平台里的中文 Kubernetes 运维助手") ||
+					strings.Contains(existing[0].SystemPrompt, "你是 Pixiu 容器平台的智能小助")) {
+				updates["system_prompt"] = item.SystemPrompt
+				updates["description"] = item.Description
+			}
+			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用
+			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
+				updates["system_prompt"] = item.SystemPrompt
+			}
+			if strings.Contains(existing[0].ToolsWhitelist, `"search_runbook"`) {
+				cleaned := strings.ReplaceAll(existing[0].ToolsWhitelist, `,"search_runbook"`, "")
+				cleaned = strings.ReplaceAll(cleaned, `"search_runbook",`, "")
+				cleaned = strings.ReplaceAll(cleaned, `"search_runbook"`, "")
+				updates["tools_whitelist"] = cleaned
+			}
+			if len(updates) > 0 {
+				if err = c.factory.Aiops().Agent().Update(ctx, existing[0].Id, existing[0].ResourceVersion, updates); err != nil {
+					return fmt.Errorf("update builtin agent %s: %w", item.Name, err)
+				}
+			}
 			continue
 		}
 		if _, err = c.factory.Aiops().Agent().Create(ctx, &item); err != nil {

@@ -34,8 +34,6 @@ type AiopsInterface interface {
 	AlertPolicy() AlertPolicyInterface
 	InspectionReport() InspectionReportInterface
 	DiagnosticIssue() DiagnosticIssueInterface
-	KbDocument() KbDocumentInterface
-	KbChunk() KbChunkInterface
 	RcaReport() RcaReportInterface
 	Quota() QuotaInterface
 }
@@ -102,14 +100,6 @@ func (a *aiops) InspectionReport() InspectionReportInterface {
 
 func (a *aiops) DiagnosticIssue() DiagnosticIssueInterface {
 	return newDiagnosticIssue(a.db)
-}
-
-func (a *aiops) KbDocument() KbDocumentInterface {
-	return newKbDocument(a.db)
-}
-
-func (a *aiops) KbChunk() KbChunkInterface {
-	return newKbChunk(a.db)
 }
 
 func (a *aiops) RcaReport() RcaReportInterface {

@@ -37,7 +37,6 @@ import (
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/clusteraccess"
 	diagnosticengine "github.com/caoyingjunz/pixiu/pkg/aiops/diagnostic"
-	kbpkg "github.com/caoyingjunz/pixiu/pkg/aiops/kb"
 	"github.com/caoyingjunz/pixiu/pkg/client"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/datasource/query"
@@ -163,17 +162,6 @@ func RegisterBuiltin(reg *Registry, factory db.ShareDaoFactory) error {
 			Risk:    RiskRead,
 			Source:  SourceBuiltin,
 			Handler: notImplementedHandler("query_logs"),
-		},
-		{
-			Name:        "search_runbook",
-			Description: "Search the AIOps knowledge base for runbooks and troubleshooting guidance, returning relevant chunks with citation fields (document_id, title, category, source, seq, score).",
-			InputSchema: ObjectSchema(map[string]interface{}{
-				"query": strProp("Search query."),
-				"limit": intProp("Maximum results to return (default 10, max 50)."),
-			}, []string{"query"}),
-			Risk:    RiskRead,
-			Source:  SourceBuiltin,
-			Handler: wrapMapHandler(b.handleSearchRunbook),
 		},
 		{
 			Name:        "run_diagnostic",
@@ -969,23 +957,6 @@ func (b *builtin) handleDescribeChange(ctx context.Context, args map[string]inte
 	return marshalJSON(map[string]interface{}{
 		"count": len(items),
 		"items": items,
-	})
-}
-
-func (b *builtin) handleSearchRunbook(ctx context.Context, args map[string]interface{}) (string, error) {
-	query := stringArg(args, "query")
-	if query == "" {
-		return "", fmt.Errorf("query is required")
-	}
-	limit := intArg(args, "limit", 10)
-	results, err := kbpkg.New(b.factory).Search(ctx, query, limit)
-	if err != nil {
-		return "", err
-	}
-	return marshalJSON(map[string]interface{}{
-		"query": query,
-		"count": len(results),
-		"items": results,
 	})
 }
 

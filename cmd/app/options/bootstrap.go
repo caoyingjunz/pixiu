@@ -126,7 +126,7 @@ var defaultDistributionCatalog = []struct {
 
 var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 	{
-		Name:        "openai",
+		Name:        "OpenAI",
 		BaseURL:     "https://api.openai.com",
 		Protocol:    "openai_responses",
 		Description: "OpenAI official API",
@@ -134,7 +134,7 @@ var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 		Builtin:     true,
 	},
 	{
-		Name:        "deepseek",
+		Name:        "DeepSeek",
 		BaseURL:     "https://api.deepseek.com",
 		Protocol:    "openai_chat",
 		Description: "DeepSeek official API",
@@ -142,7 +142,7 @@ var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 		Builtin:     true,
 	},
 	{
-		Name:        "siliconflow",
+		Name:        "SiliconFlow",
 		BaseURL:     "https://api.siliconflow.cn/v1",
 		Protocol:    "openai_chat",
 		Description: "SiliconFlow official API",
@@ -150,7 +150,7 @@ var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 		Builtin:     true,
 	},
 	{
-		Name:        "zhipu",
+		Name:        "Zhipu",
 		BaseURL:     "https://open.bigmodel.cn/api/paas/v4",
 		Protocol:    "openai_chat",
 		Description: "Zhipu GLM official API",
@@ -339,7 +339,20 @@ func (o *Options) BootstrapPostRouter(ctx context.Context) error {
 	return nil
 }
 
+// legacyAiopsProviderNames 旧小写内置名称 → 新品牌名称，服务启动时原地重命名（保留 provider id）
+var legacyAiopsProviderNames = map[string]string{
+	"openai":      "OpenAI",
+	"deepseek":    "DeepSeek",
+	"siliconflow": "SiliconFlow",
+	"zhipu":       "Zhipu",
+}
+
 func (o *Options) bootstrapAiopsProviders(ctx context.Context) error {
+	for oldName, newName := range legacyAiopsProviderNames {
+		if err := o.Factory.Aiops().Provider().RenameBuiltin(ctx, oldName, newName); err != nil {
+			return fmt.Errorf("failed to rename ai provider %s: %v", oldName, err)
+		}
+	}
 	for i := range defaultAiopsProviderCatalog {
 		provider := defaultAiopsProviderCatalog[i]
 		if err := o.Factory.Aiops().Provider().EnsureBuiltin(ctx, &provider); err != nil {

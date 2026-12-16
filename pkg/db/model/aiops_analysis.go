@@ -30,13 +30,10 @@ const (
 	IssueSeverityCritical = "critical"
 	IssueSeverityWarning  = "warning"
 	IssueSeverityInfo     = "info"
-
-	KbDocumentStatusReady = "ready"
-	KbDocumentStatusError = "error"
 )
 
 func init() {
-	register(&AiopsInspectionReport{}, &AiopsDiagnosticIssue{}, &AiopsKbDocument{}, &AiopsKbChunk{})
+	register(&AiopsInspectionReport{}, &AiopsDiagnosticIssue{})
 }
 
 // AiopsInspectionReport stores one deterministic diagnostic / inspection run
@@ -89,41 +86,4 @@ type AiopsDiagnosticIssue struct {
 
 func (AiopsDiagnosticIssue) TableName() string {
 	return "aiops_diagnostic_issues"
-}
-
-// AiopsKbDocument stores one knowledge base document (runbook / historical
-// RCA / Q&A沉淀) with its chunked content metadata.
-type AiopsKbDocument struct {
-	pixiu.Model
-
-	Title      string `gorm:"column:title;type:varchar(256);not null" json:"title"`
-	Category   string `gorm:"column:category;type:varchar(64);index:idx_aiops_kb_documents_category" json:"category"`
-	Tags       string `gorm:"column:tags;type:varchar(512)" json:"tags"`
-	Source     string `gorm:"column:source;type:varchar(512)" json:"source"`
-	Content    string `gorm:"column:content;type:longtext" json:"content"`
-	Enabled    bool   `gorm:"column:enabled;not null;default:true;index:idx_aiops_kb_documents_enabled" json:"enabled"`
-	ChunkCount int    `gorm:"column:chunk_count;not null;default:0" json:"chunk_count"`
-	Status     string `gorm:"column:status;type:varchar(32);not null;default:'ready'" json:"status"`
-	UserId     int64  `gorm:"column:user_id;not null;default:0;index:idx_aiops_kb_documents_user_id" json:"user_id"`
-	Extension  string `gorm:"column:extension;type:text" json:"extension"`
-}
-
-func (AiopsKbDocument) TableName() string {
-	return "aiops_kb_documents"
-}
-
-// AiopsKbChunk stores one searchable chunk of a knowledge base document.
-type AiopsKbChunk struct {
-	pixiu.Model
-
-	DocumentId     int64  `gorm:"column:document_id;not null;default:0;index:idx_aiops_kb_chunks_document_id" json:"document_id"`
-	Seq            int    `gorm:"column:seq;not null;default:0" json:"seq"`
-	Content        string `gorm:"column:content;type:longtext" json:"content"`
-	TokenCount     int    `gorm:"column:token_count;not null;default:0" json:"token_count"`
-	Embedding      string `gorm:"column:embedding;type:longtext" json:"-"`
-	EmbeddingModel string `gorm:"column:embedding_model;type:varchar(128)" json:"embedding_model"`
-}
-
-func (AiopsKbChunk) TableName() string {
-	return "aiops_kb_chunks"
 }

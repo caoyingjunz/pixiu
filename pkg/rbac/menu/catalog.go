@@ -64,13 +64,12 @@ func Catalog() []Definition {
 		{Code: "monitor.datasource", Title: "数据源", Path: "/datasource", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/datasources"}},
 
 		{Code: "aiops", Title: "AI 运维", Path: "/aiops", Kind: KindDirectory},
-		{Code: "aiops.account", ParentCode: "aiops", Title: "AI 账号", Path: "/aiops/account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/accounts"}},
+		{Code: "aiops.account", ParentCode: "aiops", Title: "模型配置", Path: "/aiops/account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/accounts"}},
 		{Code: "aiops.agents", ParentCode: "aiops", Title: "智能体", Path: "/aiops/agents", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/agents"}},
 		{Code: "aiops.mcpServers", ParentCode: "aiops", Title: "MCP 服务", Path: "/aiops/mcp-servers", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/mcp-servers"}},
 		{Code: "aiops.approvals", ParentCode: "aiops", Title: "审批中心", Path: "/aiops/approvals", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/approvals"}},
 		{Code: "aiops.diagnostics", ParentCode: "aiops", Title: "智能诊断", Path: "/aiops/diagnostics", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/diagnostics"}},
 		{Code: "aiops.rca", ParentCode: "aiops", Title: "根因分析", Path: "/aiops/rca", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/rca"}},
-		{Code: "aiops.kb", ParentCode: "aiops", Title: "知识库", Path: "/aiops/kb", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/kb/documents"}},
 		{Code: "aiops.conversations", ParentCode: "aiops", Title: "对话记录", Path: "/aiops/conversations", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/conversations"}},
 
 		{Code: "safeguard", Title: "运维管理", Path: "/safeguard", Kind: KindDirectory},
