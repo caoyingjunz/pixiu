@@ -70,7 +70,6 @@ type Interface interface {
 	Run(ctx context.Context, agentId int64, req *types.RunAiopsAgentRequest, emit func(*types.AiopsStreamEvent) error) (*types.AiopsAgentRunResult, error)
 	ListRuns(ctx context.Context, agentId int64, listOption types.ListOptions) (interface{}, error)
 	GetRun(ctx context.Context, runId int64) (*types.AiopsAgentRunDetail, error)
-	CancelRun(ctx context.Context, runId int64) error
 
 	EnsureBuiltin(ctx context.Context) error
 	RunBuiltin(ctx context.Context, name, input, triggerType, triggerRef, extraContext string) (*agentruntime.RunResult, error)
@@ -457,26 +456,6 @@ func (c *controller) GetRun(ctx context.Context, runId int64) (*types.AiopsAgent
 		detail.Approvals = append(detail.Approvals, *approvalToType(&approvals[i]))
 	}
 	return detail, nil
-}
-
-func (c *controller) CancelRun(ctx context.Context, runId int64) error {
-	user, err := currentUser(ctx)
-	if err != nil {
-		return err
-	}
-	run, err := c.factory.Aiops().AgentRun().Get(ctx, runId)
-	if err != nil {
-		klog.Errorf("failed to get agent run(%d): %v", runId, err)
-		return apierrors.ErrServerInternal
-	}
-	if run == nil || !canReadRun(user, run) {
-		return apierrors.NewError(fmt.Errorf("agent run not found"), http.StatusNotFound)
-	}
-	if err = c.runtime.Cancel(ctx, runId); err != nil {
-		klog.Errorf("failed to cancel agent run(%d): %v", runId, err)
-		return apierrors.ErrServerInternal
-	}
-	return nil
 }
 
 // EnsureBuiltin seeds the builtin scenario agents (assistant, inspection,

@@ -29,7 +29,6 @@ const (
 	providerBaseURL     = aiopsBaseURL + "/providers"
 	accountBaseURL      = aiopsBaseURL + "/accounts"
 	conversationBaseURL = aiopsBaseURL + "/conversations"
-	messageBaseURL      = aiopsBaseURL + "/messages"
 )
 
 type router struct {
@@ -85,17 +84,6 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 	}
 	conversationGroup.Register(ginEngine.Group(conversationBaseURL), r.c.APIResource())
 
-	messageGroup := &apiregistry.Group{
-		Name:    "AI运维",
-		BaseURL: messageBaseURL,
-		Entries: []apiregistry.RouteEntry{
-			{Method: "DELETE", RelativePath: "/:messageId", Handler: r.deleteMessage, Description: "Delete message"},
-			{Method: "GET", RelativePath: "", Handler: r.listMessages, Description: "List messages"},
-			{Method: "GET", RelativePath: "/:messageId", Handler: r.getMessage, Description: "Get message"},
-		},
-	}
-	messageGroup.Register(ginEngine.Group(messageBaseURL), r.c.APIResource())
-
 	respondGroup := &apiregistry.Group{
 		Name:    "AI运维",
 		BaseURL: aiopsBaseURL,
@@ -107,8 +95,6 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 
 	r.initMCPRoutes(ginEngine)
 	r.initAgentRoutes(ginEngine)
-	r.initAlertPolicyRoutes(ginEngine)
 	r.initDiagnosticRoutes(ginEngine)
 	r.initRcaRoutes(ginEngine)
-	r.initQuotaRoutes(ginEngine)
 }

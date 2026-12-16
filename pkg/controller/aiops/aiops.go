@@ -28,14 +28,11 @@ import (
 	mcppkg "github.com/caoyingjunz/pixiu/pkg/aiops/mcp"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/account"
 	agentctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/agent"
-	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/alertpolicy"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/approval"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/conversation"
 	diagnosticctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/diagnostic"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/mcpserver"
-	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/message"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/provider"
-	quotactrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/quota"
 	rcactrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/rca"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -51,15 +48,12 @@ type Interface interface {
 	Provider() provider.Interface
 	Account() account.Interface
 	Conversation() conversation.Interface
-	Message() message.Interface
 	MCPServer() mcpserver.Interface
 	MCP() *mcppkg.Server
 	Agent() agentctrl.Interface
 	Approval() approval.Interface
-	AlertPolicy() alertpolicy.Interface
 	Diagnostic() diagnosticctrl.Interface
 	Rca() rcactrl.Interface
-	Quota() quotactrl.Interface
 }
 
 type controller struct {
@@ -69,17 +63,14 @@ type controller struct {
 	provider     provider.Interface
 	account      account.Interface
 	conversation conversation.Interface
-	message      message.Interface
 	mcpRegistry  *mcppkg.Registry
 	mcpServer    *mcppkg.Server
 	mcpServers   mcpserver.Interface
 	agentRuntime *agentruntime.Runtime
 	agent        agentctrl.Interface
 	approval     approval.Interface
-	alertPolicy  alertpolicy.Interface
 	diagnostic   diagnosticctrl.Interface
 	rca          rcactrl.Interface
-	quota        quotactrl.Interface
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
@@ -107,17 +98,14 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 		provider:     provider.New(cfg, f),
 		account:      account.New(cfg, f),
 		conversation: conversation.New(cfg, f),
-		message:      message.New(cfg, f),
 		mcpRegistry:  registry,
 		mcpServer:    mcpSrv,
 		mcpServers:   mcpServers,
 		agentRuntime: rt,
 		agent:        agentCtrl,
 		approval:     approval.New(cfg, f),
-		alertPolicy:  alertpolicy.New(cfg, f),
 		diagnostic:   diagnosticctrl.New(cfg, f),
 		rca:          rcactrl.New(cfg, f, agentCtrl),
-		quota:        quotactrl.New(cfg, f),
 	}
 }
 
@@ -141,10 +129,6 @@ func (c *controller) Conversation() conversation.Interface {
 	return c.conversation
 }
 
-func (c *controller) Message() message.Interface {
-	return c.message
-}
-
 func (c *controller) Agent() agentctrl.Interface {
 	return c.agent
 }
@@ -153,18 +137,10 @@ func (c *controller) Approval() approval.Interface {
 	return c.approval
 }
 
-func (c *controller) AlertPolicy() alertpolicy.Interface {
-	return c.alertPolicy
-}
-
 func (c *controller) Diagnostic() diagnosticctrl.Interface {
 	return c.diagnostic
 }
 
 func (c *controller) Rca() rcactrl.Interface {
 	return c.rca
-}
-
-func (c *controller) Quota() quotactrl.Interface {
-	return c.quota
 }

@@ -68,7 +68,6 @@ func (r *router) initAgentRoutes(ginEngine *gin.Engine) {
 		BaseURL: runsBaseURL,
 		Entries: []apiregistry.RouteEntry{
 			{Method: "GET", RelativePath: "/:runId", Handler: r.getAgentRun, Description: "Get aiops agent run detail"},
-			{Method: "POST", RelativePath: "/:runId/cancel", Handler: r.cancelAgentRun, Description: "Cancel aiops agent run"},
 		},
 	}
 	runGroup.Register(ginEngine.Group(runsBaseURL), r.c.APIResource())
@@ -248,24 +247,6 @@ func (r *router) getAgentRun(c *gin.Context) {
 		return
 	}
 	if resp.Result, err = r.c.Aiops().Agent().GetRun(c, meta.RunId); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
-}
-
-func (r *router) cancelAgentRun(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var (
-		meta runMeta
-		err  error
-	)
-	if err = httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if err = r.c.Aiops().Agent().CancelRun(c, meta.RunId); err != nil {
 		httputils.SetFailed(c, resp, err)
 		return
 	}
