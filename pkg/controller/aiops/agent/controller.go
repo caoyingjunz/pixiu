@@ -32,6 +32,7 @@ import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
+	accountctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/account"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -683,6 +684,13 @@ func (c *controller) resolveAccount(
 	if provider == nil {
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai provider not found"), http.StatusNotFound)
 	}
+	// api_key 以密文落库，调用 AI 服务前需解密为明文。
+	plaintextAPIKey, err := accountctrl.DecryptAPIKey(account.APIKey, c.cc)
+	if err != nil {
+		klog.Errorf("failed to decrypt ai account(%d) api key: %v", account.Id, err)
+		return nil, nil, apierrors.ErrServerInternal
+	}
+	account.APIKey = plaintextAPIKey
 	return account, provider, nil
 }
 
@@ -728,6 +736,12 @@ func (c *controller) resolveBuiltinAccount(
 	if provider == nil {
 		return nil, nil, fmt.Errorf("ai provider(%d) not found for builtin agent %s", account.ProviderId, agentObj.Name)
 	}
+	// api_key 以密文落库，调用 AI 服务前需解密为明文。
+	plaintextAPIKey, err := accountctrl.DecryptAPIKey(account.APIKey, c.cc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("decrypt api key for builtin agent %s: %w", agentObj.Name, err)
+	}
+	account.APIKey = plaintextAPIKey
 	return account, provider, nil
 }
 

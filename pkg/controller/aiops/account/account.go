@@ -63,10 +63,16 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAccountRe
 		return apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
 	}
 
+	encryptedAPIKey, err := EncryptAPIKey(req.APIKey, c.cc)
+	if err != nil {
+		klog.Errorf("failed to encrypt ai account api key: %v", err)
+		return apierrors.ErrServerInternal
+	}
+
 	_, err = c.factory.Aiops().Account().Create(ctx, &model.AiopsAccount{
 		UserId:     userId,
 		Name:       strings.TrimSpace(req.Name),
-		APIKey:     strings.TrimSpace(req.APIKey),
+		APIKey:     encryptedAPIKey,
 		ModelName:  strings.TrimSpace(req.Model),
 		ProviderId: req.ProviderId,
 	})
@@ -112,7 +118,12 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAccountRe
 		"provider_id": req.ProviderId,
 	}
 	if strings.TrimSpace(req.APIKey) != "" {
-		updates["api_key"] = strings.TrimSpace(req.APIKey)
+		encryptedAPIKey, err := EncryptAPIKey(req.APIKey, c.cc)
+		if err != nil {
+			klog.Errorf("failed to encrypt ai account api key: %v", err)
+			return apierrors.ErrServerInternal
+		}
+		updates["api_key"] = encryptedAPIKey
 	}
 	if err := c.factory.Aiops().Account().Update(ctx, req.Id, req.ResourceVersion, updates); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
@@ -158,7 +169,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.AiopsAccount, er
 	if err = ensureAccountOwner(ctx, object); err != nil {
 		return nil, err
 	}
-	return modelToType(object), nil
+	return modelToType(object, c.cc), nil
 }
 
 func (c *controller) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
@@ -194,7 +205,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 
 	items := make([]types.AiopsAccount, 0, len(objects))
 	for i := range objects {
-		items = append(items, *modelToType(&objects[i]))
+		items = append(items, *modelToType(&objects[i], c.cc))
 	}
 	return types.PageResult{
 		PageRequest: types.PageRequest{Page: listOption.Page, Limit: listOption.Limit},
@@ -215,12 +226,19 @@ func (c *controller) ensureProvider(ctx context.Context, providerId int64) error
 	return nil
 }
 
-func modelToType(object *model.AiopsAccount) *types.AiopsAccount {
+func modelToType(object *model.AiopsAccount, cfg config.Config) *types.AiopsAccount {
+	// 先解密再掩码：库里存的是密文，需还原出真实 api_key 才能展示其前缀；
+	// 解密失败时原样返回（兼容存量明文），掩码逻辑保证不泄露完整密钥。
+	plaintextAPIKey, err := DecryptAPIKey(object.APIKey, cfg)
+	if err != nil {
+		klog.Errorf("failed to decrypt ai account(%d) api key: %v", object.Id, err)
+		plaintextAPIKey = ""
+	}
 	result := &types.AiopsAccount{
 		PixiuMeta:  types.PixiuMeta{Id: object.Id, ResourceVersion: object.ResourceVersion},
 		TimeMeta:   types.TimeMeta{GmtCreate: object.GmtCreate, GmtModified: object.GmtModified},
 		Name:       object.Name,
-		APIKey:     maskAPIKey(object.APIKey),
+		APIKey:     maskAPIKey(plaintextAPIKey),
 		Model:      object.ModelName,
 		ProviderId: object.ProviderId,
 		UserId:     object.UserId,
