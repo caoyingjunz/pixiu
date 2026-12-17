@@ -178,40 +178,6 @@ type (
 		Encryption string `json:"encryption"`
 	}
 
-	CreateProviderRequest struct {
-		Name        string `json:"name" binding:"required"`
-		BaseURL     string `json:"base_url" binding:"required,url"`
-		Protocol    string `json:"protocol" binding:"required"`
-		Description string `json:"description" binding:"omitempty"`
-		MaxTokens   int    `json:"max_tokens" binding:"omitempty"`
-	}
-
-	UpdateProviderRequest struct {
-		PixiuMeta `json:",inline"`
-
-		Name        string `json:"name" binding:"required"`
-		BaseURL     string `json:"base_url" binding:"required,url"`
-		Protocol    string `json:"protocol" binding:"required"`
-		Description string `json:"description" binding:"omitempty"`
-		MaxTokens   int    `json:"max_tokens" binding:"omitempty"`
-	}
-
-	CreateAIAccountRequest struct {
-		Name       string `json:"name" binding:"required"`
-		APIKey     string `json:"api_key" binding:"required"`
-		Model      string `json:"model" binding:"required"`
-		ProviderId int64  `json:"provider_id" binding:"required"`
-	}
-
-	UpdateAIAccountRequest struct {
-		PixiuMeta `json:",inline"`
-
-		Name       string `json:"name" binding:"required"`
-		APIKey     string `json:"api_key" binding:"omitempty"`
-		Model      string `json:"model" binding:"required"`
-		ProviderId int64  `json:"provider_id" binding:"required"`
-	}
-
 	CreateTenantRequest struct {
 		Name        string  `json:"name" binding:"required"`         // required
 		Description *string `json:"description" binding:"omitempty"` // optional
@@ -363,12 +329,6 @@ type (
 	QueryOption struct {
 		LabelSelector string `form:"labelSelector" json:"labelSelector"` // 标签搜索
 		NameSelector  string `form:"nameSelector" json:"nameSelector"`   // 名称搜索
-	}
-
-	AIRespondRequest struct {
-		ConversationId int64  `json:"conversation_id"`
-		AccountId      int64  `json:"account_id" binding:"required"`
-		Input          string `json:"input" binding:"required"`
 	}
 
 	// WebSSHRequest 主机 ssh 跳转请求

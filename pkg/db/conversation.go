@@ -31,8 +31,8 @@ type ConversationInterface interface {
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
 	Delete(ctx context.Context, id int64) error
 	Get(ctx context.Context, id int64) (*model.Conversation, error)
-	GetCurrent(ctx context.Context) (*model.Conversation, error)
-	SetCurrent(ctx context.Context, id int64) error
+	GetCurrent(ctx context.Context, userId int64) (*model.Conversation, error)
+	SetCurrent(ctx context.Context, userId, id int64) error
 	List(ctx context.Context, opts ...Options) ([]model.Conversation, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
 }
@@ -91,9 +91,13 @@ func (a *conversation) Get(ctx context.Context, id int64) (*model.Conversation, 
 	return &object, nil
 }
 
-func (a *conversation) GetCurrent(ctx context.Context) (*model.Conversation, error) {
+func (a *conversation) GetCurrent(ctx context.Context, userId int64) (*model.Conversation, error) {
 	var object model.Conversation
-	if err := a.db.WithContext(ctx).Where("is_current = ?", true).Order("gmt_modified DESC").First(&object).Error; err != nil {
+	tx := a.db.WithContext(ctx).Where("is_current = ?", true)
+	if userId > 0 {
+		tx = tx.Where("user_id = ?", userId)
+	}
+	if err := tx.Order("gmt_modified DESC").First(&object).Error; err != nil {
 		if errors.IsRecordNotFound(err) {
 			return nil, nil
 		}
@@ -102,17 +106,24 @@ func (a *conversation) GetCurrent(ctx context.Context) (*model.Conversation, err
 	return &object, nil
 }
 
-func (a *conversation) SetCurrent(ctx context.Context, id int64) error {
+func (a *conversation) SetCurrent(ctx context.Context, userId, id int64) error {
 	return a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Conversation{}).Where("is_current = ?", true).
-			Update("is_current", false).Error; err != nil {
+		clearing := tx.Model(&model.Conversation{}).Where("is_current = ?", true)
+		if userId > 0 {
+			clearing = clearing.Where("user_id = ?", userId)
+		}
+		if err := clearing.Update("is_current", false).Error; err != nil {
 			return err
 		}
 		if id <= 0 {
 			return nil
 		}
 
-		f := tx.Model(&model.Conversation{}).Where("id = ?", id).Updates(map[string]interface{}{
+		setting := tx.Model(&model.Conversation{}).Where("id = ?", id)
+		if userId > 0 {
+			setting = setting.Where("user_id = ?", userId)
+		}
+		f := setting.Updates(map[string]interface{}{
 			"is_current":   true,
 			"gmt_modified": time.Now(),
 		})

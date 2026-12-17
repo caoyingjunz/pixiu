@@ -59,7 +59,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 				klog.V(1).Infof("alert rule(%d:%s) resource(%s/%s): waiting for duration %ds to be satisfied",
 					rule.Id, rule.Name, resourceType, resourceName, trigger.Duration)
 				if active.TriggerValue != sample.Value {
-					_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, map[string]interface{}{"trigger_value": sample.Value})
+					_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, map[string]interface{}{"trigger_value": sample.Value})
 				}
 				return nil
 			}
@@ -94,6 +94,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 		if err != nil {
 			return err
 		}
+		notifyEventAnalyzers(event)
 		if t.durationSatisfied(event, trigger.Duration) {
 			klog.Infof("alert rule(%d:%s) resource(%s/%s): duration already satisfied, sending first notification for event(%d)",
 				rule.Id, rule.Name, resourceType, resourceName, event.Id)
@@ -127,6 +128,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 	}
 	klog.Infof("alert rule(%d:%s) resource(%s/%s): fired immediately, event(%d) created",
 		rule.Id, rule.Name, resourceType, resourceName, event.Id)
+	notifyEventAnalyzers(event)
 	return t.notify.EnqueueForEvent(ctx, rule, event, false)
 }
 
@@ -138,7 +140,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	repeatStep := NormalizeNotifyRepeatStep(rule.NotifyRepeatStep)
 	if repeatStep == 0 {
 		if active.TriggerValue != sample.Value {
-			_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, updates)
+			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
 	}
@@ -149,7 +151,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	}
 	if now.Before(lastSent.Add(time.Duration(repeatStep) * time.Minute)) {
 		if active.TriggerValue != sample.Value {
-			_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, updates)
+			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
 	}
@@ -157,7 +159,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	maxNumber := NormalizeNotifyMaxNumber(rule.NotifyMaxNumber)
 	if maxNumber > 0 && active.NotifyCurNumber >= maxNumber {
 		if active.TriggerValue != sample.Value {
-			_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, updates)
+			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
 	}

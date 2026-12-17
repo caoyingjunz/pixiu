@@ -69,6 +69,7 @@ type AlertEvent struct {
 	NotifyCurNumber   int                    `json:"notify_cur_number"`
 	Labels            string                 `json:"labels"`
 	Annotations       string                 `json:"annotations"`
+	AiSummary         string                 `json:"ai_summary"`
 	Extension         string                 `json:"extension"`
 }
 

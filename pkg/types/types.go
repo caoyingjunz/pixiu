@@ -588,88 +588,6 @@ type Email struct {
 	CreatedBy   int64  `json:"created_by"`
 }
 
-type AIProvider struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	Name        string `json:"name"`
-	BaseURL     string `json:"base_url"`
-	Protocol    string `json:"protocol"`
-	Description string `json:"description"`
-	MaxTokens   int    `json:"max_tokens"`
-	Builtin     bool   `json:"builtin"`
-}
-
-type AIAccount struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	Name       string      `json:"name"`
-	APIKey     string      `json:"api_key"`
-	Model      string      `json:"model"`
-	ProviderId int64       `json:"provider_id"`
-	UserId     int64       `json:"user_id"`
-	Provider   *AIProvider `json:"provider,omitempty"`
-}
-
-type Conversation struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	ProviderId         int64  `json:"provider_id"`
-	Provider           string `json:"provider"`
-	Model              string `json:"model"`
-	Title              string `json:"title"`
-	PreviousResponseId string `json:"previous_response_id"`
-	History            string `json:"history"`
-}
-
-type Message struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	RequestId       string `json:"request_id"`
-	ProviderId      int64  `json:"provider_id"`
-	ConversationId  int64  `json:"conversation_id"`
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ResponseId      string `json:"response_id"`
-	InputText       string `json:"input_text"`
-	OutputText      string `json:"output_text"`
-	Success         bool   `json:"success"`
-	ErrorMessage    string `json:"error_message"`
-	Duration        int64  `json:"duration"`
-	InputTokens     int64  `json:"input_tokens"`
-	OutputTokens    int64  `json:"output_tokens"`
-	TotalTokens     int64  `json:"total_tokens"`
-	CachedTokens    int64  `json:"cached_tokens"`
-	ReasoningTokens int64  `json:"reasoning_tokens"`
-}
-
-type AIRespondResponse struct {
-	ConversationId int64       `json:"conversation_id"`
-	ResponseId     string      `json:"response_id"`
-	Text           string      `json:"text"`
-	Model          string      `json:"model"`
-	Raw            interface{} `json:"raw,omitempty"`
-}
-
-type AIStreamEvent struct {
-	Type           string      `json:"type"`
-	Stage          string      `json:"stage,omitempty"`
-	Message        string      `json:"message,omitempty"`
-	Delta          string      `json:"delta,omitempty"`
-	Text           string      `json:"text,omitempty"`
-	Model          string      `json:"model,omitempty"`
-	ToolName       string      `json:"tool_name,omitempty"`
-	ToolCallId     string      `json:"tool_call_id,omitempty"`
-	ToolArgs       string      `json:"tool_args,omitempty"`
-	ToolOutput     string      `json:"tool_output,omitempty"`
-	ConversationId int64       `json:"conversation_id,omitempty"`
-	ResponseId     string      `json:"response_id,omitempty"`
-	Raw            interface{} `json:"raw,omitempty"`
-}
-
 // KubernetesMeta 记录 kubernetes 集群的数据
 type KubernetesMeta struct {
 	// 集群的版本
@@ -1117,6 +1035,15 @@ type CustomMeta struct {
 	ClusterId   int64                    `form:"cluster_id" json:"cluster_id"`
 	Severity    model.AlertSeverity      `form:"severity" json:"severity"`
 	ChannelType model.AlertNotifyChannel `form:"channel_type" json:"channel_type"`
+
+	// aiops agent
+	ApprovalStatus string `form:"approval_status" json:"approval_status"`
+	RunStatus      string `form:"run_status" json:"run_status"`
+	RunId          int64  `form:"run_id" json:"run_id"`
+	Scenario       string `form:"scenario" json:"scenario"`
+
+	// aiops knowledge base
+	Category string `form:"category" json:"category"`
 
 	// user
 	UserPhone string `form:"userPhone" json:"userPhone"`

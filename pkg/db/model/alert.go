@@ -140,6 +140,7 @@ type AlertEvent struct {
 	NotifyCurNumber   int              `gorm:"column:notify_cur_number;default:0" json:"notify_cur_number"`
 	Labels            string           `gorm:"column:labels;type:text" json:"labels"`
 	Annotations       string           `gorm:"column:annotations;type:text" json:"annotations"`
+	AiSummary         string           `gorm:"column:ai_summary;type:longtext" json:"ai_summary"`
 	Extension         string           `gorm:"column:extension;type:text" json:"extension"`
 }
 

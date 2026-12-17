@@ -32,6 +32,8 @@ import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	auditlog "github.com/caoyingjunz/pixiu/pkg/audit"
 	"github.com/caoyingjunz/pixiu/pkg/controller"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/scenario"
+	"github.com/caoyingjunz/pixiu/pkg/controller/alert/engine"
 	pixiudb "github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/jobmanager"
 	"github.com/caoyingjunz/pixiu/pkg/tunnel"
@@ -197,6 +199,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	}
 
 	o.AlertEvaluator = jobmanager.NewAlertEvaluator(o.Factory)
+	engine.RegisterEventAnalyzer(scenario.NewAlertAnalyzer(o.Controller.Aiops().Agent(), o.Factory))
 
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {
 		upgradeCfg, err := upgrader.FromUpgradeOptions(o.ComponentConfig.Upgrade, o.ComponentConfig.Runtime)
@@ -217,6 +220,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 		jobmanager.NewTunnelSyncer(o.Factory),
 		jobmanager.NewCronHpaEvaluator(o.Controller.Extension().Autoscaling()),
 		o.AlertEvaluator,
+		jobmanager.NewInspectionAgentJob("", scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).Run),
 	}
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {
 		jobs = append(jobs, jobmanager.NewUpgradeChecker(o.UpgradeChecker, o.UpgradeChecker.Interval()))
