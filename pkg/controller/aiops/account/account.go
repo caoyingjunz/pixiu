@@ -250,12 +250,21 @@ func ensureAccountOwner(ctx context.Context, object *model.AiopsAccount) error {
 	return nil
 }
 
+// maskAPIKey 对 AI 账号 api_key 做返回侧脱敏：
+// 仅保留前 4 位可见，其余字符一律以固定数量的星号代替。
+// 使用固定长度掩码，避免通过掩码长度推断密钥的真实长度；
+// 存储侧仍保留明文，兼容存量数据，仅影响对外接口的返回值。
 func maskAPIKey(apiKey string) string {
+	const (
+		visiblePrefix = 4
+		maskedSuffix  = "********"
+	)
 	apiKey = strings.TrimSpace(apiKey)
-	if len(apiKey) <= 8 {
-		return "********"
+	// 过短的密钥不暴露任何明文字符，防止被反推。
+	if len(apiKey) <= visiblePrefix {
+		return maskedSuffix
 	}
-	return apiKey[:4] + "****" + apiKey[len(apiKey)-4:]
+	return apiKey[:visiblePrefix] + maskedSuffix
 }
 
 func validateAccountFields(name, apiKey, model string, providerId int64, requireAPIKey bool) error {
