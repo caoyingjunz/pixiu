@@ -379,7 +379,7 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 		}
 		messages = append(messages, h)
 	}
-	// 添加用户真实输入
+	// 会话消息（含执行过程中的记录）
 	messages = append(messages, llm.ChatMessage{Role: llm.RoleUser, Content: req.Input})
 
 	var (
@@ -720,6 +720,7 @@ func (r *Runtime) executeToolCall(
 			})
 			return toolCallOutcome{output: jsonFailure(errMsg), errMsg: errMsg}
 		}
+
 		approvedID, approvalErr := r.requestApproval(runCtx, persistCtx, rec, req, emit, tool, call)
 		if approvalErr != nil {
 			errMsg := fmt.Sprintf("tool %s approval not granted: %v", call.Name, approvalErr)
