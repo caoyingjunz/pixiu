@@ -120,7 +120,7 @@ func (a *AlertAnalyzer) AnalyzeEvent(ctx context.Context, event *model.AlertEven
 		klog.Warningf("alert analysis agent returned empty text for event(%d)", event.Id)
 		return nil
 	}
-	if err = a.factory.Alert().Event().UpdateSilent(runCtx, event.Id, map[string]interface{}{
+	if err = a.factory.Alert().Event().UpdateWithoutVersion(runCtx, event.Id, map[string]interface{}{
 		"ai_summary": summary,
 	}); err != nil {
 		return fmt.Errorf("save ai summary for event(%d): %w", event.Id, err)

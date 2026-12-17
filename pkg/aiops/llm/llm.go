@@ -106,13 +106,23 @@ type ToolCall struct {
 	Arguments string
 }
 
+// Role identifies the speaker of a chat message.
+type Role string
+
+const (
+	RoleSystem    Role = "system"
+	RoleUser      Role = "user"
+	RoleAssistant Role = "assistant"
+	RoleTool      Role = "tool"
+)
+
 // ChatMessage is the protocol-neutral conversation message.
 type ChatMessage struct {
-	Role       string // system | user | assistant | tool
+	Name       string
+	Role       Role
 	Content    string
 	ToolCalls  []ToolCall
 	ToolCallID string
-	Name       string
 }
 
 // Usage aggregates token accounting for one model turn.
@@ -170,9 +180,9 @@ type Client struct {
 	MaxAttempts int
 }
 
-// Stream calls the model and forwards text deltas to onDelta. It retries
-// network failures, 429 and 5xx responses in a bounded loop (only when no
-// delta has been forwarded to the caller yet).
+// Stream calls the model and forwards text deltas to onDelta
+// 请求在还没产出任何增量内容之前遇到网络错误、限流（429）或服务端 5xx，就会自动重试，但重试有上限；
+// 一旦已经给前端发过 delta，就不再重试，避免内容重复或错乱。
 func (c *Client) Stream(ctx context.Context, messages []ChatMessage, tools []ToolSpec, onDelta func(string)) (*Turn, error) {
 	if c == nil {
 		return nil, fmt.Errorf("llm client is nil")
@@ -251,6 +261,7 @@ func (c *Client) streamOnce(
 		return nil, false, fmt.Errorf("marshal ai request: %w", err)
 	}
 
+	// 构建请求
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, false, fmt.Errorf("build ai request: %w", err)
@@ -321,7 +332,7 @@ func buildChatPayload(model string, maxTokens int, messages []ChatMessage, tools
 	for _, m := range messages {
 		item := map[string]any{"role": m.Role}
 		switch m.Role {
-		case "assistant":
+		case RoleAssistant:
 			item["content"] = m.Content
 			if len(m.ToolCalls) > 0 {
 				calls := make([]map[string]any, 0, len(m.ToolCalls))
@@ -337,7 +348,7 @@ func buildChatPayload(model string, maxTokens int, messages []ChatMessage, tools
 				}
 				item["tool_calls"] = calls
 			}
-		case "tool":
+		case RoleTool:
 			item["tool_call_id"] = m.ToolCallID
 			item["content"] = m.Content
 			if m.Name != "" {
@@ -378,11 +389,11 @@ func buildResponsesPayload(model string, maxTokens int, messages []ChatMessage, 
 	inputItems := make([]map[string]any, 0, len(messages))
 	for _, m := range messages {
 		switch m.Role {
-		case "system":
+		case RoleSystem:
 			if strings.TrimSpace(m.Content) != "" {
 				instructions = append(instructions, m.Content)
 			}
-		case "assistant":
+		case RoleAssistant:
 			if strings.TrimSpace(m.Content) != "" {
 				inputItems = append(inputItems, map[string]any{
 					"role": "assistant",
@@ -399,7 +410,7 @@ func buildResponsesPayload(model string, maxTokens int, messages []ChatMessage, 
 					"arguments": call.Arguments,
 				})
 			}
-		case "tool":
+		case RoleTool:
 			inputItems = append(inputItems, map[string]any{
 				"type":    "function_call_output",
 				"call_id": m.ToolCallID,
@@ -461,11 +472,11 @@ func buildAnthropicPayload(model string, maxTokens int, messages []ChatMessage, 
 
 	for _, m := range messages {
 		switch m.Role {
-		case "system":
+		case RoleSystem:
 			if strings.TrimSpace(m.Content) != "" {
 				systemParts = append(systemParts, m.Content)
 			}
-		case "assistant":
+		case RoleAssistant:
 			blocks := make([]map[string]any, 0, len(m.ToolCalls)+1)
 			if strings.TrimSpace(m.Content) != "" {
 				blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
@@ -479,7 +490,7 @@ func buildAnthropicPayload(model string, maxTokens int, messages []ChatMessage, 
 				})
 			}
 			appendBlocks("assistant", blocks)
-		case "tool":
+		case RoleTool:
 			appendBlocks("user", []map[string]any{{
 				"type":        "tool_result",
 				"tool_use_id": m.ToolCallID,

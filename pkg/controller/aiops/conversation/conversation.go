@@ -25,8 +25,8 @@ import (
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
-	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
+	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -52,18 +52,10 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 	return &controller{cc: cfg, factory: f}
 }
 
-func currentUser(ctx context.Context) (*model.User, error) {
-	user, err := httputils.GetUserFromContext(ctx)
-	if err != nil || user == nil {
-		return nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
-	}
-	return user, nil
-}
-
 const maxManualConversationTitleRunes = 60
 
 func (c *controller) Rename(ctx context.Context, id int64, title string) error {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return err
 	}
@@ -95,7 +87,7 @@ func (c *controller) Rename(ctx context.Context, id int64, title string) error {
 }
 
 func (c *controller) Delete(ctx context.Context, id int64) error {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return err
 	}
@@ -119,7 +111,7 @@ func (c *controller) Delete(ctx context.Context, id int64) error {
 }
 
 func (c *controller) Get(ctx context.Context, id int64) (*types.Conversation, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +127,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.Conversation, er
 }
 
 func (c *controller) GetCurrent(ctx context.Context) (*types.Conversation, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +143,7 @@ func (c *controller) GetCurrent(ctx context.Context) (*types.Conversation, error
 }
 
 func (c *controller) SetCurrent(ctx context.Context, id int64) error {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return err
 	}
@@ -184,7 +176,7 @@ func (c *controller) SetCurrent(ctx context.Context, id int64) error {
 func (c *controller) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
 	listOption.SetDefaultPageOption()
 
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +228,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 func (c *controller) ListExecutions(ctx context.Context, conversationId int64, listOption types.ListOptions) (interface{}, error) {
 	listOption.SetDefaultPageOption()
 
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}

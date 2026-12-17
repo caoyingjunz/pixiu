@@ -161,7 +161,7 @@ func (r *Runtime) Cancel(ctx context.Context, runId int64) error {
 		"error_message": "cancelled by user",
 		"finished_at":   &now,
 	}
-	if err := r.factory.Aiops().AgentRun().UpdateSilent(persistCtx, runId, updates); err != nil {
+	if err := r.factory.Aiops().AgentRun().UpdateWithoutVersion(persistCtx, runId, updates); err != nil {
 		return err
 	}
 	r.expireRunApprovals(persistCtx, runId)
@@ -176,7 +176,7 @@ func (r *Runtime) expireRunApprovals(ctx context.Context, runId int64) {
 		return
 	}
 	for i := range approvals {
-		if err := r.factory.Aiops().Approval().UpdateSilent(ctx, approvals[i].Id, map[string]any{
+		if err := r.factory.Aiops().Approval().UpdateWithoutVersion(ctx, approvals[i].Id, map[string]any{
 			"status": model.ApprovalStatusExpired,
 		}); err != nil {
 			klog.Errorf("failed to expire approval(%d) for run(%d): %v", approvals[i].Id, runId, err)
@@ -322,6 +322,8 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 	}
 
 	available := r.availableTools(agentObj, user)
+
+	// 构造可用的 tool map
 	toolMap := make(map[string]mcp.Tool, len(available))
 	toolNames := make([]string, 0, len(available))
 	specs := make([]llm.ToolSpec, 0, len(available))
@@ -364,18 +366,21 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 	} else if !strings.Contains(systemPrompt, UntrustedDataInstruction) {
 		systemPrompt = systemPrompt + "\n" + UntrustedDataInstruction
 	}
+
 	messages := make([]llm.ChatMessage, 0, len(req.History)+3)
-	messages = append(messages, llm.ChatMessage{Role: "system", Content: systemPrompt})
+	// 添加提示词
+	messages = append(messages, llm.ChatMessage{Role: llm.RoleSystem, Content: systemPrompt})
 	if strings.TrimSpace(req.ExtraContext) != "" {
-		messages = append(messages, llm.ChatMessage{Role: "system", Content: req.ExtraContext})
+		messages = append(messages, llm.ChatMessage{Role: llm.RoleSystem, Content: req.ExtraContext})
 	}
 	for _, h := range req.History {
-		if strings.TrimSpace(h.Role) == "" || strings.TrimSpace(h.Content) == "" {
+		if strings.TrimSpace(string(h.Role)) == "" || strings.TrimSpace(h.Content) == "" {
 			continue
 		}
 		messages = append(messages, h)
 	}
-	messages = append(messages, llm.ChatMessage{Role: "user", Content: req.Input})
+	// 添加用户真实输入
+	messages = append(messages, llm.ChatMessage{Role: llm.RoleUser, Content: req.Input})
 
 	var (
 		totalUsage llm.Usage
@@ -389,6 +394,9 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 	}
 
 	execute := func() (*runOutcome, error) {
+		// ReAct = Reasoning（推理）+ Acting（行动）
+		// 这是 Agent Runtime 的 ReAct 主循环：每一轮迭代 = 一次「模型思考决策（可能调工具）→ 执行工具 → 把结果回灌上下文」
+		// 最多循环 maxIterations（默认 15）轮
 		for iteration := 1; iteration <= maxIterations; iteration++ {
 			if err := runCtx.Err(); err != nil {
 				return nil, err
@@ -431,10 +439,12 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 			}
 
 			messages = append(messages, llm.ChatMessage{
-				Role:      "assistant",
+				Role:      llm.RoleAssistant,
 				Content:   turn.Text,
 				ToolCalls: turn.ToolCalls,
 			})
+
+			// 业内通用做法，模型没有要求调用任何工具，也就是它认为已有信息足够、直接给出了答复，无需继续循环
 			if len(turn.ToolCalls) == 0 {
 				return &runOutcome{text: turn.Text, responseID: turn.ResponseId, raw: turn.Raw}, nil
 			}
@@ -453,7 +463,7 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 					}
 				}
 				messages = append(messages, llm.ChatMessage{
-					Role:       "tool",
+					Role:       llm.RoleTool,
 					ToolCallID: call.ID,
 					Name:       call.Name,
 					Content:    content,
@@ -539,7 +549,7 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 			updates["output_text"] = text
 		}
 	}
-	if err := r.factory.Aiops().AgentRun().UpdateSilent(persistCtx, run.Id, updates); err != nil {
+	if err := r.factory.Aiops().AgentRun().UpdateWithoutVersion(persistCtx, run.Id, updates); err != nil {
 		klog.Errorf("failed to update agent run(%d): %v", run.Id, err)
 	}
 	if status == model.RunStatusCancelled {
@@ -895,7 +905,7 @@ func (r *Runtime) requestApproval(
 	if err != nil {
 		return 0, fmt.Errorf("create approval: %w", err)
 	}
-	if err := r.factory.Aiops().AgentStep().UpdateSilent(persistCtx, approvalStep.Id, map[string]any{
+	if err := r.factory.Aiops().AgentStep().UpdateWithoutVersion(persistCtx, approvalStep.Id, map[string]any{
 		"approval_id": approval.Id,
 	}); err != nil {
 		klog.Warningf("failed to bind approval(%d) to step(%d): %v", approval.Id, approvalStep.Id, err)
@@ -913,7 +923,7 @@ func (r *Runtime) requestApproval(
 		ToolRisk:   string(tool.Risk),
 	})
 
-	_ = r.factory.Aiops().AgentRun().UpdateSilent(persistCtx, rec.run.Id, map[string]any{
+	_ = r.factory.Aiops().AgentRun().UpdateWithoutVersion(persistCtx, rec.run.Id, map[string]any{
 		"status": model.RunStatusWaitingApproval,
 	})
 	rec.run.Status = model.RunStatusWaitingApproval
@@ -928,7 +938,7 @@ func (r *Runtime) requestApproval(
 
 	waitStart := time.Now()
 	_, waitErr := r.waitForApproval(runCtx, persistCtx, approval.Id, rec.run.Id, call, argsHash)
-	_ = r.factory.Aiops().AgentRun().UpdateSilent(persistCtx, rec.run.Id, map[string]any{
+	_ = r.factory.Aiops().AgentRun().UpdateWithoutVersion(persistCtx, rec.run.Id, map[string]any{
 		"status": model.RunStatusRunning,
 	})
 	rec.run.Status = model.RunStatusRunning
@@ -946,7 +956,7 @@ func (r *Runtime) requestApproval(
 				stepStatus = "cancelled"
 			}
 		}
-		_ = r.factory.Aiops().AgentStep().UpdateSilent(persistCtx, approvalStep.Id, map[string]any{
+		_ = r.factory.Aiops().AgentStep().UpdateWithoutVersion(persistCtx, approvalStep.Id, map[string]any{
 			"status":        stepStatus,
 			"success":       false,
 			"error_message": waitErr.Error(),
@@ -954,7 +964,7 @@ func (r *Runtime) requestApproval(
 		})
 		return approval.Id, waitErr
 	}
-	_ = r.factory.Aiops().AgentStep().UpdateSilent(persistCtx, approvalStep.Id, map[string]any{
+	_ = r.factory.Aiops().AgentStep().UpdateWithoutVersion(persistCtx, approvalStep.Id, map[string]any{
 		"status":   "approved",
 		"success":  true,
 		"output":   "approved",
@@ -1033,7 +1043,7 @@ func (r *Runtime) expireApproval(ctx context.Context, approvalID int64) {
 	if err != nil || approval == nil || approval.Status != model.ApprovalStatusPending {
 		return
 	}
-	if err := r.factory.Aiops().Approval().UpdateSilent(ctx, approvalID, map[string]any{
+	if err := r.factory.Aiops().Approval().UpdateWithoutVersion(ctx, approvalID, map[string]any{
 		"status": model.ApprovalStatusExpired,
 	}); err != nil {
 		klog.Errorf("failed to expire approval(%d): %v", approvalID, err)

@@ -140,7 +140,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 			c.maybeGenerateConversationTitle(provider, account, conversationID, req.Input, text)
 		}
 		if runID > 0 && conversationID != req.ConversationId {
-			if updErr := c.factory.Aiops().AgentRun().UpdateSilent(ctx, runID, map[string]interface{}{
+			if updErr := c.factory.Aiops().AgentRun().UpdateWithoutVersion(ctx, runID, map[string]interface{}{
 				"conversation_id": conversationID,
 			}); updErr != nil {
 				klog.Warningf("failed to bind conversation(%d) to agent run(%d): %v", conversationID, runID, updErr)
@@ -403,11 +403,11 @@ func (c *controller) generateConversationTitle(ctx context.Context, provider *mo
 	reply := truncateConversationTitle(strings.Join(strings.Fields(output), " "), 800)
 	messages := []llm.ChatMessage{
 		{
-			Role:    "system",
+			Role:    llm.RoleSystem,
 			Content: "你是会话标题生成器。请根据用户与助手的首轮对话，提炼一个简洁的中文会话标题，不超过20个汉字；只输出标题本身，不要引号、书名号、标点或解释。",
 		},
 		{
-			Role:    "user",
+			Role:    llm.RoleUser,
 			Content: fmt.Sprintf("用户问题：%s\n助手回复：%s", question, reply),
 		},
 	}
@@ -564,7 +564,7 @@ func conversationHistoryMessages(conversation *model.Conversation) []llm.ChatMes
 		if role == "" || strings.TrimSpace(text) == "" {
 			continue
 		}
-		messages = append(messages, llm.ChatMessage{Role: role, Content: text})
+		messages = append(messages, llm.ChatMessage{Role: llm.Role(role), Content: text})
 	}
 	return messages
 }

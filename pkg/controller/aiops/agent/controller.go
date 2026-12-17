@@ -29,10 +29,10 @@ import (
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
-	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
+	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -67,8 +67,8 @@ type Interface interface {
 	List(ctx context.Context, listOption types.ListOptions) (interface{}, error)
 
 	Run(ctx context.Context, agentId int64, req *types.RunAiopsAgentRequest, emit func(*types.AiopsStreamEvent) error) (*types.AiopsAgentRunResult, error)
-	ListRuns(ctx context.Context, agentId int64, listOption types.ListOptions) (interface{}, error)
 	GetRun(ctx context.Context, runId int64) (*types.AiopsAgentRunDetail, error)
+	ListRuns(ctx context.Context, agentId int64, listOption types.ListOptions) (interface{}, error)
 
 	EnsureBuiltin(ctx context.Context) error
 	RunBuiltin(ctx context.Context, name, input, triggerType, triggerRef, extraContext string) (*agentruntime.RunResult, error)
@@ -85,7 +85,7 @@ func New(cfg config.Config, f db.ShareDaoFactory, rt *agentruntime.Runtime) Inte
 }
 
 func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAgentRequest) error {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAgentRequ
 }
 
 func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAgentRequest) error {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return err
 	}
@@ -205,7 +205,7 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAgentRequ
 }
 
 func (c *controller) Delete(ctx context.Context, id int64) error {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return err
 	}
@@ -231,7 +231,7 @@ func (c *controller) Delete(ctx context.Context, id int64) error {
 }
 
 func (c *controller) Get(ctx context.Context, id int64) (*types.AiopsAgent, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.AiopsAgent, erro
 }
 
 func (c *controller) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +298,7 @@ func (c *controller) Run(
 	req *types.RunAiopsAgentRequest,
 	emit func(*types.AiopsStreamEvent) error,
 ) (*types.AiopsAgentRunResult, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -310,6 +310,8 @@ func (c *controller) Run(
 	if agentObj == nil {
 		return nil, apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
 	}
+
+	// 管理员可以执行所有的智能体，普通用户只可以执行自己的智能体
 	if !canReadAgent(user, agentObj) {
 		return nil, apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
 	}
@@ -361,15 +363,15 @@ func (c *controller) Run(
 	})
 	if runErr != nil {
 		if errors.Is(runErr, agentruntime.ErrQuotaExceeded) {
-			return runResultToType(result), apierrors.NewError(fmt.Errorf("agent run failed: %w", runErr), http.StatusTooManyRequests)
+			return runtimeResultToType(result), apierrors.NewError(fmt.Errorf("agent run failed: %w", runErr), http.StatusTooManyRequests)
 		}
-		return runResultToType(result), apierrors.NewError(fmt.Errorf("agent run failed: %w", runErr), http.StatusBadGateway)
+		return runtimeResultToType(result), apierrors.NewError(fmt.Errorf("agent run failed: %w", runErr), http.StatusBadGateway)
 	}
-	return runResultToType(result), nil
+	return runtimeResultToType(result), nil
 }
 
 func (c *controller) ListRuns(ctx context.Context, agentId int64, listOption types.ListOptions) (interface{}, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +416,7 @@ func (c *controller) ListRuns(ctx context.Context, agentId int64, listOption typ
 }
 
 func (c *controller) GetRun(ctx context.Context, runId int64) (*types.AiopsAgentRunDetail, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -823,14 +825,6 @@ func validateAgentFields(
 	return scenario, approvalPolicy, maxIterations, timeout, nil
 }
 
-func currentUser(ctx context.Context) (*model.User, error) {
-	user, err := httputils.GetUserFromContext(ctx)
-	if err != nil || user == nil {
-		return nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
-	}
-	return user, nil
-}
-
 func canReadAgent(user *model.User, agentObj *model.AiopsAgent) bool {
 	if agentObj == nil {
 		return false
@@ -886,7 +880,7 @@ func conversationHistory(history string) []llm.ChatMessage {
 		if strings.TrimSpace(role) == "" || strings.TrimSpace(text) == "" {
 			continue
 		}
-		messages = append(messages, llm.ChatMessage{Role: role, Content: text})
+		messages = append(messages, llm.ChatMessage{Role: llm.Role(role), Content: text})
 	}
 	return messages
 }
@@ -1042,7 +1036,7 @@ func approvalToType(object *model.AiopsApproval) *types.AiopsApproval {
 	}
 }
 
-func runResultToType(result *agentruntime.RunResult) *types.AiopsAgentRunResult {
+func runtimeResultToType(result *agentruntime.RunResult) *types.AiopsAgentRunResult {
 	if result == nil {
 		return nil
 	}

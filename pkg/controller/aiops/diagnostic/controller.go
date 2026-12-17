@@ -27,9 +27,9 @@ import (
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
-	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	diagnosticengine "github.com/caoyingjunz/pixiu/pkg/aiops/diagnostic"
+	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -51,7 +51,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 }
 
 func (c *controller) Trigger(ctx context.Context, req *types.CreateDiagnosticRequest) (*types.AiopsDiagnosticDetail, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (c *controller) Trigger(ctx context.Context, req *types.CreateDiagnosticReq
 }
 
 func (c *controller) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 }
 
 func (c *controller) Get(ctx context.Context, reportId int64) (*types.AiopsDiagnosticDetail, error) {
-	user, err := currentUser(ctx)
+	user, err := controllerutil.CurrentUser(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -140,14 +140,6 @@ func (c *controller) Get(ctx context.Context, reportId int64) (*types.AiopsDiagn
 		Report: reportToType(report),
 		Issues: issues,
 	}, nil
-}
-
-func currentUser(ctx context.Context) (*model.User, error) {
-	user, err := httputils.GetUserFromContext(ctx)
-	if err != nil || user == nil {
-		return nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
-	}
-	return user, nil
 }
 
 func canReadReport(user *model.User, report *model.AiopsInspectionReport) bool {

@@ -197,6 +197,7 @@ func (r *router) runAgent(c *gin.Context) {
 		return
 	}
 
+	// 当前前端页面只走 SSE 分支，普通 JSON 分支属于给外部调用/脚本/Debug 保留的接口能力
 	resp := httputils.NewResponse()
 	result, err := r.c.Aiops().Agent().Run(c, meta.AgentId, &req, nil)
 	if err != nil {
@@ -322,6 +323,7 @@ func writeSSEHeaders(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 }
 
+// 把事件流式 write 到当前 HTTP response
 func sseEmitter(c *gin.Context) func(*types.AiopsStreamEvent) error {
 	return func(event *types.AiopsStreamEvent) error {
 		if event == nil {

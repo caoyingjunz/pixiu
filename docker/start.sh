@@ -363,8 +363,17 @@ $(write_ip_access_guard)
             proxy_set_header X-Forwarded-Proto \$scheme;
         }
 
+        # 带 hash 的构建产物：长缓存；缺失文件明确 404，禁止被 SPA 兜底成 index.html（否则触发 MIME 错误）
+        location /assets/ {
+$(write_ip_access_guard)
+            try_files \$uri =404;
+            add_header Cache-Control "public, max-age=31536000, immutable";
+        }
+
+        # 入口与其余静态文件：不缓存 index.html，保证发版后浏览器拿到最新的 chunk 引用
         location / {
 $(write_ip_access_guard)
+            add_header Cache-Control "no-cache, no-store, must-revalidate";
             try_files \$uri \$uri/ /index.html;
         }
 EOF

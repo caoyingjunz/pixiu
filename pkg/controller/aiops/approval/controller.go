@@ -122,7 +122,7 @@ func (c *controller) Approve(
 	}
 	now := time.Now()
 	if object.ExpiresAt != nil && now.After(*object.ExpiresAt) {
-		if err = c.factory.Aiops().Approval().UpdateSilent(ctx, id, map[string]interface{}{
+		if err = c.factory.Aiops().Approval().UpdateWithoutVersion(ctx, id, map[string]interface{}{
 			"status": model.ApprovalStatusExpired,
 		}); err != nil {
 			klog.Warningf("failed to mark approval(%d) expired: %v", id, err)

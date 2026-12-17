@@ -49,6 +49,16 @@ func EffectiveUserID(ctx context.Context, reqUserID int64) (int64, error) {
 	return user.Id, nil
 }
 
+// CurrentUser returns the authenticated user from ctx, mapping missing or
+// invalid context user to HTTP 401.
+func CurrentUser(ctx context.Context) (*model.User, error) {
+	user, err := httputils.GetUserFromContext(ctx)
+	if err != nil || user == nil {
+		return nil, errors.ErrUnauthorized
+	}
+	return user, nil
+}
+
 // CheckRoot 仅允许超级管理员执行敏感变更（如角色 API / ACL 目录）。
 func CheckRoot(ctx context.Context) error {
 	user, err := httputils.GetUserFromContext(ctx)

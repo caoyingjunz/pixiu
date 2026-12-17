@@ -38,7 +38,7 @@ type AiopsAgentInterface interface {
 type AgentRunInterface interface {
 	Create(ctx context.Context, object *model.AiopsAgentRun) (*model.AiopsAgentRun, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
-	UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error
+	UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error
 	Get(ctx context.Context, id int64) (*model.AiopsAgentRun, error)
 	List(ctx context.Context, opts ...Options) ([]model.AiopsAgentRun, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
@@ -46,7 +46,7 @@ type AgentRunInterface interface {
 
 type AgentStepInterface interface {
 	Create(ctx context.Context, object *model.AiopsAgentStep) (*model.AiopsAgentStep, error)
-	UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error
+	UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error
 	List(ctx context.Context, opts ...Options) ([]model.AiopsAgentStep, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
 }
@@ -54,7 +54,7 @@ type AgentStepInterface interface {
 type ApprovalInterface interface {
 	Create(ctx context.Context, object *model.AiopsApproval) (*model.AiopsApproval, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
-	UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error
+	UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error
 	Get(ctx context.Context, id int64) (*model.AiopsApproval, error)
 	List(ctx context.Context, opts ...Options) ([]model.AiopsApproval, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
@@ -243,7 +243,7 @@ func (r *aiopsAgentRun) Update(ctx context.Context, id int64, resourceVersion in
 	return nil
 }
 
-func (r *aiopsAgentRun) UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error {
+func (r *aiopsAgentRun) UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	return r.db.WithContext(ctx).Model(&model.AiopsAgentRun{}).
 		Where("id = ?", id).Updates(updates).Error
@@ -298,7 +298,7 @@ func (s *aiopsAgentStep) Create(ctx context.Context, object *model.AiopsAgentSte
 	return object, nil
 }
 
-func (s *aiopsAgentStep) UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error {
+func (s *aiopsAgentStep) UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	return s.db.WithContext(ctx).Model(&model.AiopsAgentStep{}).
 		Where("id = ?", id).Updates(updates).Error
@@ -356,7 +356,7 @@ func (a *aiopsApproval) Update(ctx context.Context, id int64, resourceVersion in
 	return nil
 }
 
-func (a *aiopsApproval) UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error {
+func (a *aiopsApproval) UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	return a.db.WithContext(ctx).Model(&model.AiopsApproval{}).
 		Where("id = ?", id).Updates(updates).Error
