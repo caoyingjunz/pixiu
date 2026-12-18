@@ -169,18 +169,24 @@ func RegisterBuiltin(reg *Registry, factory db.ShareDaoFactory) error {
 		},
 		{
 			Name:        "query_logs",
-			Description: "Query logs from a configured Pixiu log datasource. Reserved for the log datasource integration phase.",
+			Description: "Query logs from a configured Pixiu log datasource (Loki, Elasticsearch or VictoriaLogs). Supports namespace/pod/container/keyword and lookback range filters; use get_pod_logs for live Kubernetes pod logs.",
 			InputSchema: ObjectSchema(map[string]interface{}{
-				"cluster":    strProp("Optional cluster name."),
+				"cluster":    strProp("Optional cluster name used to pick a cluster-scoped datasource."),
 				"datasource": strProp("Optional log datasource name."),
-				"namespace":  strProp("Optional namespace filter."),
-				"pod":        strProp("Optional pod filter."),
-				"keyword":    strProp("Optional keyword filter."),
+				"namespace":  strProp("Optional exact namespace filter."),
+				"pod":        strProp("Optional exact pod filter."),
+				"container":  strProp("Optional exact container filter."),
+				"keyword":    strProp("Optional keyword substring filter."),
+				"level":      strProp("Optional log level filter: debug/info/warn/error/fatal (comma separated allowed)."),
+				"index":      strProp("Optional Elasticsearch index pattern (default all indices)."),
+				"range":      strProp("Lookback duration such as 15m, 1h, 6h (default 1h, max 24h; ignored when start/end are provided)."),
+				"start":      strProp("Optional absolute start time (RFC3339 or Unix seconds)."),
+				"end":        strProp("Optional absolute end time (RFC3339 or Unix seconds; default now)."),
 				"limit":      intProp("Maximum log entries to return (default 50, max 200)."),
 			}, nil),
 			Risk:    RiskRead,
 			Source:  SourceBuiltin,
-			Handler: notImplementedHandler("query_logs"),
+			Handler: wrapMapHandler(b.handleQueryLogs),
 		},
 		{
 			Name:        "run_diagnostic",
@@ -821,9 +827,22 @@ func (b *builtin) handleQueryMetrics(ctx context.Context, args map[string]interf
 }
 
 func (b *builtin) selectMetricDatasource(ctx context.Context, clusterName, datasourceName string) (*model.Datasource, error) {
-	opts := []db.Options{
-		db.WithDatasourceType(model.DatasourceTypeAlert),
-		db.WithDatasourceSubType(model.DatasourceSubTypePrometheus),
+	return b.selectDatasource(ctx, model.DatasourceTypeAlert, model.DatasourceSubTypePrometheus, clusterName, datasourceName)
+}
+
+func (b *builtin) selectLogDatasource(ctx context.Context, clusterName, datasourceName string) (*model.Datasource, error) {
+	return b.selectDatasource(ctx, model.DatasourceTypeLog, "", clusterName, datasourceName)
+}
+
+func (b *builtin) selectDatasource(
+	ctx context.Context,
+	dsType model.DatasourceType,
+	subType model.DatasourceSubType,
+	clusterName, datasourceName string,
+) (*model.Datasource, error) {
+	opts := []db.Options{db.WithDatasourceType(dsType)}
+	if subType != "" {
+		opts = append(opts, db.WithDatasourceSubType(subType))
 	}
 	if datasourceName != "" {
 		opts = append(opts, db.WithName(datasourceName))
@@ -841,8 +860,12 @@ func (b *builtin) selectMetricDatasource(ctx context.Context, clusterName, datas
 		}
 		candidates = append(candidates, ds)
 	}
+	label := string(subType)
+	if label == "" {
+		label = "log"
+	}
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("no accessible prometheus datasource found")
+		return nil, fmt.Errorf("no accessible %s datasource found", label)
 	}
 	if clusterName == "" {
 		return candidates[0], nil
@@ -859,7 +882,162 @@ func (b *builtin) selectMetricDatasource(ctx context.Context, clusterName, datas
 	if fallback != nil {
 		return fallback, nil
 	}
-	return nil, fmt.Errorf("no accessible prometheus datasource found for cluster %q", clusterName)
+	return nil, fmt.Errorf("no accessible %s datasource found for cluster %q", label, clusterName)
+}
+
+func (b *builtin) handleQueryLogs(ctx context.Context, args map[string]interface{}) (string, error) {
+	clusterName := stringArg(args, "cluster")
+	datasourceName := stringArg(args, "datasource")
+	namespace := strings.TrimSpace(stringArg(args, "namespace"))
+	pod := strings.TrimSpace(stringArg(args, "pod"))
+	container := strings.TrimSpace(stringArg(args, "container"))
+	keyword := strings.TrimSpace(stringArg(args, "keyword"))
+	level := strings.TrimSpace(stringArg(args, "level"))
+	index := strings.TrimSpace(stringArg(args, "index"))
+	limit := intArg(args, "limit", 50)
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rangeStr := strings.TrimSpace(stringArg(args, "range", "since", "duration"))
+	if rangeStr == "" {
+		rangeStr = "1h"
+	}
+	lookback, err := time.ParseDuration(rangeStr)
+	if err != nil || lookback <= 0 {
+		return "", fmt.Errorf("invalid range %q, expected duration like 15m or 1h", rangeStr)
+	}
+	if _, err = query.NormalizeLogLevels(level); err != nil {
+		return "", err
+	}
+	const maxRange = 24 * time.Hour
+	if lookback > maxRange {
+		lookback = maxRange
+	}
+	startArg := strings.TrimSpace(stringArg(args, "start"))
+	endArg := strings.TrimSpace(stringArg(args, "end"))
+	now := time.Now()
+	end := now.Unix()
+	if endArg != "" {
+		parsed, parseErr := parseLogTimeArg(endArg)
+		if parseErr != nil {
+			return "", fmt.Errorf("invalid end time %q: %v", endArg, parseErr)
+		}
+		end = parsed
+	}
+	start := end - int64(lookback.Seconds())
+	if startArg != "" {
+		parsed, parseErr := parseLogTimeArg(startArg)
+		if parseErr != nil {
+			return "", fmt.Errorf("invalid start time %q: %v", startArg, parseErr)
+		}
+		start = parsed
+	}
+	if start >= end {
+		return "", fmt.Errorf("invalid log time range: start must be before end")
+	}
+	if time.Duration(end-start)*time.Second > maxRange {
+		return "", fmt.Errorf("log time range exceeds max %s", maxRange)
+	}
+	selected, err := b.selectLogDatasource(ctx, clusterName, datasourceName)
+	if err != nil {
+		return "", err
+	}
+	entries, err := query.NewClient(b.factory).QueryLogs(ctx, selected, query.LogQuery{
+		Namespace: namespace,
+		Pod:       pod,
+		Container: container,
+		Keyword:   keyword,
+		Level:     level,
+		Index:     index,
+		Start:     start,
+		End:       end,
+		Limit:     limit,
+	})
+	if err != nil {
+		return "", err
+	}
+	items := make([]map[string]interface{}, 0, len(entries))
+	truncated := false
+	totalBytes := 0
+	const outputBudget = 3200
+	for i := range entries {
+		entry := &entries[i]
+		namespaceValue := entry.Labels["namespace"]
+		if namespaceValue == "" {
+			namespaceValue = entry.Labels["kubernetes_namespace_name"]
+		}
+		podValue := entry.Labels["pod"]
+		if podValue == "" {
+			podValue = entry.Labels["pod_name"]
+		}
+		containerValue := entry.Labels["container"]
+		if containerValue == "" {
+			containerValue = entry.Labels["container_name"]
+		}
+		message := truncateRunes(entry.Message, 200)
+		item := map[string]interface{}{
+			"timestamp":    time.UnixMilli(entry.Timestamp).Format(time.RFC3339Nano),
+			"timestamp_ms": entry.Timestamp,
+			"namespace":    namespaceValue,
+			"pod":          podValue,
+			"container":    containerValue,
+			"message":      message,
+		}
+		encoded, _ := json.Marshal(item)
+		if len(items) > 0 && totalBytes+len(encoded)+1 > outputBudget {
+			truncated = true
+			break
+		}
+		totalBytes += len(encoded) + 1
+		items = append(items, item)
+	}
+	return marshalJSON(map[string]interface{}{
+		"datasource": selected.Name,
+		"cluster":    selected.ClusterName,
+		"namespace":  namespace,
+		"pod":        pod,
+		"container":  container,
+		"keyword":    keyword,
+		"range":      rangeStr,
+		"count":      len(items),
+		"truncated":  truncated,
+		"items":      items,
+	})
+}
+
+func parseLogTimeArg(raw string) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, fmt.Errorf("empty time")
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t.Unix(), nil
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.Unix(), nil
+	}
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if n > 1e12 {
+			return n / 1000, nil
+		}
+		return n, nil
+	}
+	return 0, fmt.Errorf("expected RFC3339 or Unix timestamp")
+}
+
+func truncateRunes(text string, max int) string {
+	text = strings.TrimSpace(text)
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max]) + "…"
 }
 
 func (b *builtin) handleQueryMetricsRange(ctx context.Context, args map[string]interface{}) (string, error) {

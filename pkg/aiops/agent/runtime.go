@@ -389,6 +389,9 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 			if !strings.Contains(systemPrompt, AnswerModeInstruction) {
 				systemPrompt = systemPrompt + "\n" + AnswerModeInstruction
 			}
+			if !strings.Contains(systemPrompt, LogQueryInstruction) {
+				systemPrompt = systemPrompt + "\n" + LogQueryInstruction
+			}
 		}
 	}
 
