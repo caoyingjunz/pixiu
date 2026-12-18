@@ -6,18 +6,6 @@ default:
   admin_user: admin
   admin_password: Pixiu123456!
 
-sql_import:
-  data_dir: /etc/pixiu/sql-imports
-  max_file_bytes: 1074790400
-  total_timeout_seconds: 0
-  statement_timeout_seconds: 0
-  max_statement_bytes: 67108864
-  max_concurrent: 2
-  max_concurrent_datasource: 1
-  max_temp_bytes: 0
-  upload_idle_seconds: 120
-  retention_hours: 24
-
 # 数据库地址信息, 根据实际情况配置
 mysql:
   host: mysql # 数据库的ip
