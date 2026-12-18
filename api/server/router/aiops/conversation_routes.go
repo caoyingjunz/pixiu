@@ -20,8 +20,28 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
+	"github.com/caoyingjunz/pixiu/api/server/router/apiregistry"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
+
+const conversationBaseURL = aiopsBaseURL + "/conversations"
+
+func (r *router) initConversationRoutes(ginEngine *gin.Engine) {
+	group := &apiregistry.Group{
+		Name:    "AI运维",
+		BaseURL: conversationBaseURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "DELETE", RelativePath: "/:conversationId", Handler: r.deleteConversation, Description: "Delete conversation"},
+			{Method: "GET", RelativePath: "", Handler: r.listConversations, Description: "List conversations"},
+			{Method: "GET", RelativePath: "/current", Handler: r.getCurrentConversation, Description: "Get current conversation"},
+			{Method: "GET", RelativePath: "/:conversationId", Handler: r.getConversation, Description: "Get conversation"},
+			{Method: "GET", RelativePath: "/:conversationId/executions", Handler: r.listConversationExecutions, Description: "List conversation executions"},
+			{Method: "PUT", RelativePath: "/current", Handler: r.setCurrentConversation, Description: "Set current conversation"},
+			{Method: "PUT", RelativePath: "/:conversationId", Handler: r.updateConversation, Description: "Update conversation title"},
+		},
+	}
+	group.Register(ginEngine.Group(conversationBaseURL), r.c.APIResource())
+}
 
 type conversationMeta struct {
 	ConversationId int64 `uri:"conversationId"`

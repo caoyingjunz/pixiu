@@ -2,13 +2,13 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 | v3.0（实现对齐版，替代 2026-12-15 的 v2 设计稿） |
-| 日期 | 2026-12-17 |
-| 代码基线 | 后端 pixiu：`docs/aiops-design@a76892f`（基于 `master@30ceb87`）；前端 pixiu-ui：`sync/20261215@09abdef0` |
+| 版本 | v3.1（实现对齐版，替代 2026-12-15 的 v2 设计稿） |
+| 日期 | 2026-12-18 |
+| 代码基线 | 后端 pixiu：`dev/20261218-1`（基于 `master@b0956cc`，PR #1090 已合入）；前端 pixiu-ui：`dev/20261218-1`（基于 `master@9f723be9`，PR #1351 已合入） |
 | 状态 | 已实现，按实际代码校正（标注已实现/未实现） |
 | 文档范围 | pixiu AIOps 后端（模型层、MCP 工具总线、Agent Runtime、内置智能体与触发、确定性诊断、RCA、审批/观测/配额、数据模型、API、配置与装配）与 pixiu-ui AI 运维页面及浮窗助手 |
 
-> 口径说明：**已实现** = 当前代码中存在可用实现且本次核对路径/路由/表名/常量均可对应；**部分实现** = 主链路已落地但存在明确边界或未接线部分；**未实现** = 当前代码中不存在或已移除。本版所有文件路径、表名、路由、工具名、常量值均来自 2026-12-17 工作区实际代码，凡与 v2 设计稿不一致处以本版为准（差异汇总见第 15 节）。
+> 口径说明：**已实现** = 当前代码中存在可用实现且本次核对路径/路由/表名/常量均可对应；**部分实现** = 主链路已落地但存在明确边界或未接线部分；**未实现** = 当前代码中不存在或已移除。本版所有文件路径、表名、路由、工具名、常量值均来自 2026-12-18 工作区实际代码，凡与 v2 设计稿不一致处以本版为准（差异汇总见第 15 节）。
 
 ---
 
@@ -29,17 +29,25 @@ v2 设计稿（2026-12-15，基线 `master@65c7df68`）描述的是目标方案�
 | 自动触发 | 每日巡检定时任务（默认 `0 2 * * *`）与告警事件分析钩子（事件创建后异步触发，冷却默认 600 秒） |
 | 根因分析（RCA） | 独立 `POST /pixiu/aiops/rca`，构造上下文调用内置 `rca` 智能体，解析 JSON 结论并合并工具证据链/时间线 |
 | 审批与护栏 | 审批策略 + 审批中心 API + Runtime 轮询等待与令牌消费；工具输出脱敏/防注入包裹（`aiops_guard` 默认开启） |
-| 前端 | pixiu-ui 7 个页面（模型配置 / 智能体 / 对话记录 / MCP 服务 / 审批中心 / 智能诊断 / 根因分析）+ 全局浮窗助手 `art-aiops-assistant` |
+| 前端 | pixiu-ui 7 个页面路由（菜单可见：模型配置 / 智能体 / 对话记录 / MCP 服务 / 审批中心；隐藏入口：智能诊断 / 根因分析 `isHide`）+ 全局浮窗助手 `art-aiops-assistant` |
 | 测试现状 | `pkg/aiops`、`pkg/controller/aiops`、`api/server/router/aiops` 下无 `*_test.go`；前端有 3 个 vitest spec 文件；本次文档仅做静态核对，未执行测试 |
 
 相对 v2 的关键校正（详见第 15 节）：
 
-1. 旧助手实现（`pkg/controller/assistant/*`、`/pixiu/assistant/respond/stream`）已不存在；兼容入口为 `POST /pixiu/aiops/respond/stream`，内部走统一 Agent Runtime 与内置 `assistant` 智能体。
+1. 旧助手实现（`pkg/controller/assistant/*`、`/pixiu/assistant/respond/stream`）已不存在；兼容入口为 `POST /pixiu/aiops/chat/stream`，内部走统一 Agent Runtime 与内置 `assistant` 智能体。
 2. 内置工具全部为只读（9 个，其中 `query_logs` 为占位实现）；v2 提到的写工具（`create_pod` / `restart_workload` / `scale`）、`get_inspection_report`、`search_runbook` 均未实现。
 3. 知识库（KB/RAG）相关表、API、工具已移除；内置智能体种子逻辑会主动剔除 `search_runbook` / 知识库引用。
 4. 对外 MCP Server 仅暴露 tools（不支持 resources / prompts）；外部 MCP 接入不支持 `stdio`，认证仅 `none` / `bearer`。
 5. 独立 `cmd/pixiu-mcp-server`、多智能体 handoff、取消接口（HTTP）、配额 API、告警策略 API、租户级配额 scope、费用计算均未实现或未暴露。
 6. 敏感信息保护口径：外部 MCP Server 的 `credential` 使用 AES-GCM 加密存储；模型账号 `aiops_accounts.api_key` 仍为明文入库，仅在 API 响应中做掩码，两者不要混淆。
+
+### 0.1 近期重构记录（2026-12-18）
+
+- **路由文件整理**：`api/server/router/aiops/assistant.go` 重命名为 `aiops.go` 仅作包入口；`provider/account/conversation/respond` 路由注册各自迁回 `*_routes.go` 的 `initXxxRoutes`；共享 SSE 工具（`wantsEventStream` / `writeSSEHeaders` / `sseEmitter`）抽到 `sse.go`；路由总数仍为 49。
+- **对话流路径调整**：`POST /pixiu/aiops/respond/stream` 更名为 `POST /pixiu/aiops/chat/stream`（前端 `respondAiopsStream` 同步）。
+- **移除未使用的 HTTP API**：下线 `alert-policies`、`quotas`、`messages`、`runs/:runId/cancel` 路由及对应 controller；底层表/DAO 保留供告警分析器与 Runtime 配额直接使用。知识库（KB）相关代码/API/工具已整体移除。
+- **治理与命名**：`DAO.UpdateSilent` 全仓重命名为 `UpdateWithoutVersion`；新增共享 `controllerutil.CurrentUser(ctx)`；智能体查询条件（enabled / 排序 / 可见性）下沉为 `pkg/db` Options，controller 不再直接使用 gorm；`llm.Role` 改为强类型常量；`getAccountProvider` 复用 `AiopsAccount` 的 `Preload("Provider")`；`assistantAgent` 改名 `resolveAssistantAgent` 并复用 `agentctrl.BuiltinAgentAssistant`。
+- **前端交互**：AI 运维列表主按钮统一标准 `ElButton`；模型配置/Provider/MCP 弹窗使用 `StandardFormDialog` 标准模板与左对齐标签/右侧必填星号；智能体表单模型账号改为下拉选择（移除 Provider ID）、不常用字段收入可折叠「高级选项」；运行历史抽屉分页、运行详情 Markdown 渲染；智能诊断/根因分析菜单隐藏（入口收敛到内置智能体）；浮窗助手头部新增模型账号显示与切换（纯文字 + 下拉箭头、直角菜单、本地持久化），请求随切换发送 `account_id`；修复发版后旧 chunk 加载 MIME 报错（nginx 静态缓存头 + `vite:preloadError` 自动刷新）。
 
 ---
 
@@ -55,7 +63,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 双向 MCP | 入向：`/pixiu/mcp` 对外提供工具；出向：`aiops_mcp_servers` 接入外部 MCP Server 并同步为 `mcp_<server>_<tool>` 工具 | 已实现 |
 | Human-in-the-loop | 智能体审批策略（`never` / `write_always` / `write_high_risk`）+ Runtime 审批门 + `aiops_approvals` + 审批中心 API；非管理员仅可查看自己的待审批/记录 | 部分实现（链路完整，但内置工具全只读，当前内置场景不会触发写审批；`write_high_risk` 运行时与 `write_always` 等价） |
 | AgentOps 可观测 | `aiops_agent_runs` / `aiops_agent_steps` / `messages` / `executions` 落库 + SSE 事件流（计划、模型流式、工具、反思、审批、结束） | 部分实现（无独立指标/看板，无 HTTP 取消接口，`cost` 恒为 0） |
-| 兼容存量 | 保留 `POST /pixiu/aiops/respond/stream` 契约与会话/消息数据结构，内部改为通过 Runtime 执行；`conversations` / `messages` / `executions` 表名沿用 | 已实现 |
+| 兼容存量 | 保留 `POST /pixiu/aiops/chat/stream` 契约与会话/消息数据结构，内部改为通过 Runtime 执行；`conversations` / `messages` / `executions` 表名沿用 | 已实现 |
 | 安全默认 | 工具输出护栏 `aiops_guard` 默认开启；内置工具全部只读；Registry 授权限制写工具仅 root/admin；外部 MCP `credential` 加密存储；审批决策仅管理员 | 部分实现（`api_key` 明文入库仅 API 掩码；AIOps 路由整体依赖平台全局鉴权，无独立 AIOps 限流/审计策略） |
 | 资源与登录用户隔离 | 会话/账号/智能体/运行记录/报告按归属用户隔离；root（部分接口 root/admin）可查看全部；资源级授权 `CheckResourceAccess` / `AuthorizedResourceIDs` 接入账号与集群能力 | 已实现（注意各接口 root 是否绕过存在差异，见第 13 节） |
 
@@ -67,8 +75,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ pixiu-ui（sync/20261215）                                             │
-│  AI 运维 7 个页面 + 浮窗助手 art-aiops-assistant + api/aiops*.ts      │
+│ pixiu-ui（dev/20261218-1）                                            │
+│  AI 运维 7 个页面路由 + 浮窗助手 art-aiops-assistant + api/aiops*.ts  │
 └───────────────────────────┬──────────────────────────────────────────┘
                             │ HTTP / SSE（平台 JWT 或 AK/SK）
 ┌───────────────────────────▼──────────────────────────────────────────┐
@@ -77,8 +85,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 │  → Admission → Audit                                                 │
 ├──────────────────────────────────────────────────────────────────────┤
 │ api/server/router/aiops（/pixiu/aiops/*、/pixiu/mcp/*，49 条路由）     │
-│  assistant.go / agent_routes.go / mcp_routes.go / diagnostic_routes.go│
-│  / rca_routes.go / provider_routes.go / account_routes.go / ...       │
+│  aiops.go（入口）/ sse.go / provider_routes.go / account_routes.go   │
+│  conversation_routes.go / respond_routes.go / agent_routes.go / ...    │
+│  mcp_routes.go / diagnostic_routes.go / rca_routes.go                 │
 └───────────────────────────┬──────────────────────────────────────────┘
                             │
 ┌───────────────────────────▼──────────────────────────────────────────┐
@@ -110,7 +119,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 模块 | 路径 | 职责 |
 | --- | --- | --- |
-| 路由 | `api/server/router/aiops/`（9 个文件） | 注册 `/pixiu/aiops/*` 与 `/pixiu/mcp/*` 路由，统一经 `apiregistry.Group{Name: "AI运维"}` |
+| 路由 | `api/server/router/aiops/`（10 个文件：`aiops.go` 入口、`sse.go` 公共 SSE 工具、8 个资源路由文件） | 注册 `/pixiu/aiops/*` 与 `/pixiu/mcp/*` 路由，统一经 `apiregistry.Group{Name: "AI运维"}`；每个资源文件提供 `initXxxRoutes` |
 | 装配 | `pkg/controller/aiops/aiops.go` | 构建 Registry、内置工具、MCP Server、外部 MCP 管理、Runtime、Agent 控制器并完成初始化 |
 | 模型客户端 | `pkg/aiops/llm/llm.go` | 三协议流式补全、工具调用、Usage 归一化、重试 |
 | 工具总线 | `pkg/aiops/mcp/`（`registry.go` / `server.go` / `client.go` / `builtin.go`） | 工具注册/授权/执行/截断、对外 MCP Server、外部 MCP Client、内置工具 |
@@ -131,7 +140,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 **链 A：浮窗助手对话（兼容入口）**
 
-1. 前端 `respondAiopsStream` 以 `fetch` POST `/pixiu/aiops/respond/stream`（携带 `conversation_id`、`account_id`、`input`，SSE 流）。
+1. 前端 `respondAiopsStream` 以 `fetch` POST `/pixiu/aiops/chat/stream`（携带 `conversation_id`、`account_id`、`input`，SSE 流）。
 2. `respond.Stream` 校验账号归属（`account.UserId == 当前用户`，root 不绕过，否则 404）与 provider 存在；若指定会话则校验会话归属（root 可绕过）。
 3. 取 `assistant` 智能体：优先库中 `Builtin || Scenario == assistant` 的记录，加载失败回退内存默认值（15 轮 / 300 秒 / `write_always` / `conversation`）。
 4. 调用 `Runtime.Run`，`TriggerType=manual`，带会话历史（由 `conversations.history` 解析）、`SkipMessageRecord=true`。
@@ -191,7 +200,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
   - 创建：校验 `name` / `api_key`（必填）/ `model` / `provider_id`，provider 必须存在（否则 400）；归属当前登录用户。
   - 更新：`api_key` 可选，空白表示保留原值；`provider_id` 变化同样校验存在。
   - 归属隔离：`Get` / `Update` 校验 `object.UserId == 当前用户`（root 也不绕过，否则 404）；`Delete` 走 `controllerutil.CheckResourceAccess(..., ResourceTypeAccount, id)`；`List` 使用 `WithUserOrResourceIDs(userId, authorizedAccountIDs)` 叠加资源级授权，并支持 `provider_id`、名称模糊搜索。
-  - 请求模型（`/respond/stream`）要求账号属于当前用户（`getAccountProvider` 中 `account.UserId != userId` 直接 404，root 不绕过）。
+  - 请求模型（`/chat/stream`）要求账号属于当前用户（`getAccountProvider` 中 `account.UserId != userId` 直接 404，root 不绕过）；`Account().Get` 已 `Preload("Provider")`，`getAccountProvider` 直接复用 `account.Provider`，不再额外查询 Provider。
 
 ### 3.3 LLM 客户端（`pkg/aiops/llm/llm.go`）
 
@@ -202,6 +211,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
   - 默认单次请求超时 `defaultRequestTimeout = 180s`；默认最大尝试次数 `defaultMaxAttempts = 3`。
   - 仅当尚未向调用方产出任何 `delta` 且错误可重试（网络错误、HTTP 429、HTTP >= 500）时重试，退避 `(attempt+1)s`。
   - `MaxTokens` 默认 4096。
+- 消息角色常量：`type Role string`，`RoleSystem/RoleUser/RoleAssistant/RoleTool` 强类型常量，三种协议按各自规则映射（OpenAI Chat 直接使用 role，Responses/Anthropic 将 system、tool 转为对应字段/块）。
 - 协议报文映射：
   - `openai_chat`：messages + tools（function），流式含 `stream_options.include_usage`。
   - `openai_responses`：`instructions` + `input`（`output_text` / `function_call` / `function_call_output` 等）。
@@ -435,7 +445,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `approval_required` | `approval` | 写工具等待人工审批；`approval_id`、`step_id`、`tool_name`、`tool_call_id`、`tool_args`、`tool_risk` |
 | `reflect` | `reflect` | 一轮工具调用结束、进入下一轮推理；`step_id`、`iteration`、`total_tokens` |
 | `agent_end` | `completed` / `failed` / `cancelled` | Runtime 结束；`status`、`text`、`model`、`response_id`、`iteration`、`total_tokens`、`cost=0` |
-| `complete` | `completed` | 仅 `/respond/stream` 成功持久化后发送；`text`、`model`、`conversation_id`、`response_id` |
+| `complete` | `completed` | 仅 `/chat/stream` 成功持久化后发送；`text`、`model`、`conversation_id`、`response_id` |
 | `error` | `failed` | 路由层捕获运行错误后发送；`message` |
 
 说明：`types` 前端联合类型还列出了 `handoff`，后端当前无产生该事件的代码路径。
@@ -487,7 +497,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 智能体 | 触发方式 | 状态 |
 | --- | --- | --- |
-| `assistant` | 浮窗 `POST /pixiu/aiops/respond/stream`（`TriggerType=manual`，优先库中内置/assistant 场景记录，缺失回退内存默认） | 已实现 |
+| `assistant` | 浮窗 `POST /pixiu/aiops/chat/stream`（`TriggerType=manual`，优先库中内置/assistant 场景记录，缺失回退内存默认） | 已实现 |
 | `inspection` | `pkg/jobmanager/inspection_agent.go` 任务 `aiops-inspection-agent`，cron 默认 `0 2 * * *`（空配置走默认），prompt：`执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。`；`triggerRef="inspection:" + now.Format("2006-01-02")`；`scenario.InspectionRunner` 逐集群跑确定性诊断（`TriggerType="inspection"`）后拼接摘要调用 `RunBuiltin(..., "inspection", input, "cron", triggerRef, extraContext)` | 已实现 |
 | `alert_analysis` | 新告警事件创建后 `pkg/controller/alert/engine/trigger.go` 调 `notifyEventAnalyzers(event)`；`analyzer.go` 全局 `RegisterEventAnalyzer`，每个分析器独立 goroutine + recover + `eventAnalyzerTimeout=2m` + `db.WithDBContext`；`scenario.AlertAnalyzer` 冷却窗口取 `aiops_alert_policies.cooldown_window`（默认 600 秒，分钟转秒），指纹 `ruleId|clusterId|resourceType|namespace|name`，inmem `inflight` / `recent` map 去重（最多 4096 指纹），超时 2 分钟，`RunBuiltin(ctx, "alert_analysis", buildAlertAnalysisInput(event), "alert", "alert_event:<id>", "")`，成功后 `UpdateWithoutVersion` 回写 `alert_events.ai_summary`；已有 `ai_summary`、事件无效或策略禁用时跳过；空结果记告警日志跳过 | 已实现（重复/恢复事件不触发；`Recover` 当前为空实现） |
 | `rca` | `POST /pixiu/aiops/rca` 解析场景 `rca` 的内置启用智能体后 `Agent.Run(..., {TriggerType:"rca"})` | 已实现 |
@@ -691,7 +701,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ## 11. API 路由清单
 
-所有路由注册于 `api/server/router/aiops/`，经 `apiregistry.Group{Name: "AI运维"}` 挂载到 gin，统一处于平台全局中间件链（`requestid → Cors → Logger → LoginRateLimiter → RegistrationRateLimiter → UserRateLimiter → Limiter → Authentication → Authorization → Admission → Audit`）之后；除 `alwaysAllowPath`（登录/验证码/注册/找回密码/重置密码/`/pixiu/connect`）与 `allowCustomRequest`（sqlbackup 下载、deploy-agent 任务 API）外均需平台认证（JWT 或 AK/SK）。AK/SK 禁止前缀仅 `/pixiu/api-keys` 与 `/pixiu/auth/`，故 `/pixiu/aiops/*` 与 `/pixiu/mcp/*` 均可用 AK/SK 调用。分页列表统一返回 `{page, limit, total, items}`（前端封装映射为 `{records, current, size, total}`）。
+所有路由注册于 `api/server/router/aiops/`（`aiops.go` 统一调用各资源文件 `initXxxRoutes`；SSE 公共实现在 `sse.go`），经 `apiregistry.Group{Name: "AI运维"}` 挂载到 gin，统一处于平台全局中间件链（`requestid → Cors → Logger → LoginRateLimiter → RegistrationRateLimiter → UserRateLimiter → Limiter → Authentication → Authorization → Admission → Audit`）之后；除 `alwaysAllowPath`（登录/验证码/注册/找回密码/重置密码/`/pixiu/connect`）与 `allowCustomRequest`（sqlbackup 下载、deploy-agent 任务 API）外均需平台认证（JWT 或 AK/SK）。AK/SK 禁止前缀仅 `/pixiu/api-keys` 与 `/pixiu/auth/`，故 `/pixiu/aiops/*` 与 `/pixiu/mcp/*` 均可用 AK/SK 调用。分页列表统一返回 `{page, limit, total, items}`（前端封装映射为 `{records, current, size, total}`）。
 
 ### 11.1 Provider / Account
 
@@ -712,7 +722,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/pixiu/aiops/respond/stream` | 助手对话 SSE（`conversation_id` 可空、`account_id` 必填、`input` 必填） |
+| POST | `/pixiu/aiops/chat/stream` | 助手对话 SSE（`conversation_id` 可空、`account_id` 必填、`input` 必填） |
 | GET | `/pixiu/aiops/conversations` | 会话列表（分页、`provider` 过滤；root 全量，其余仅自己） |
 | GET | `/pixiu/aiops/conversations/current` | 当前会话（可能为空） |
 | GET | `/pixiu/aiops/conversations/:conversationId` | 会话详情（含 `history`） |
@@ -780,7 +790,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ## 12. 前端（pixiu-ui）
 
-基线：分支 `sync/20261215`，HEAD `09abdef0`。
+基线：分支 `dev/20261218-1`（基于 `master@9f723be9`，PR #1351 已合入）。
 
 ### 12.1 路由与页面（`src/router/modules/aiops.ts`）
 
@@ -789,9 +799,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 路径 | name | 视图目录（`src/views/system/` 下） | 标题 | 备注 |
 | --- | --- | --- | --- | --- |
 | `/aiops/account` | `AiAccount` | `aiops-account/` | 模型配置 | `keepAlive: true`；`modules/` 下含 `aiops-account-dialog.vue`、`provider-manage-dialog.vue`（供应商与账号管理） |
-| `/aiops/agents` | `AiAgents` | `aiops-agents/` | 智能体 | 智能体 CRUD、场景/审批策略选择、模型账号选择（`name（model / provider）`）、白名单、运行（SSE）、运行列表与详情；内置行不可编辑 |
+| `/aiops/agents` | `AiAgents` | `aiops-agents/` | 智能体 | 智能体 CRUD、场景/审批策略选择、模型账号下拉（`账号名（模型 / Provider）`，不常用字段收进可折叠「高级选项」）、运行（SSE 过程 + 结果 + Markdown 运行详情）、运行历史抽屉分页（10/20/50）、操作列运行/记录/编辑/删除；内置行不可编辑；场景筛选默认「全部场景」 |
 | `/aiops/conversations` | `AiConversations` | `aiops-conversations/` | 对话记录 | 列表 + 详情抽屉（渲染 history 消息）、执行记录标签（每页 20）、删除确认、重命名（`StandardFormDialog`）、`StatusText` |
-| `/aiops/mcp-servers` | `AiMcpServers` | `aiops-mcp-servers/` | MCP 服务 | CRUD（`StandardFormDialog`）、同步、工具查看、删除确认、`StatusText` |
+| `/aiops/mcp-servers` | `AiMcpServers` | `aiops-mcp-servers/` | MCP 服务 | CRUD（`StandardFormDialog` 标准模板）、同步、工具抽屉（标准小表格）、删除确认、`StatusText`、状态筛选默认「全部状态」 |
 | `/aiops/approvals` | `AiApprovals` | `aiops-approvals/` | 审批中心 | 审批列表、通过/拒绝（`StandardFormDialog` 填意见）、`StatusText` |
 | `/aiops/diagnostics` | `AiDiagnostics` | `aiops-diagnostics/` | 智能诊断 | `isHide: true`；触发弹窗（cluster/namespace/kind/name）、报告列表、详情抽屉（summary + issues）、`StatusText` |
 | `/aiops/rca` | `AiRca` | `aiops-rca/` | 根因分析 | `isHide: true`；发起分析弹窗、报告列表、详情（conclusion / root_cause / evidence_chain / timeline / confidence）、`StatusText` |
@@ -803,7 +813,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 文件 | 内容 |
 | --- | --- |
 | `src/api/aiops.ts` | `BASE = "/pixiu/aiops"`；MCP Server CRUD / 同步 / 工具列表；智能体 CRUD / 运行列表 / 运行详情 / 运行 / `runAgentStream`（fetch SSE 解析 `data:` 块，遇 `error` 抛出，遇 `agent_end` 解析；分页响应 `{page,limit,total,items}` 映射 `{records,current,size,total}`，校验信封 `code === 200`）；审批列表/通过/拒绝；诊断触发/列表/详情；RCA 执行/列表/详情 |
-| `src/api/aiops-chat.ts` | `respondAiopsStream`（fetch SSE POST `/pixiu/aiops/respond/stream`，`complete` 解析、`error` 拒绝）；会话接口 `getAiopsConversation`（`id || 'current'`）、`selectAiopsConversation`（`PUT /conversations/current`）、`listAiopsConversations`、`deleteAiopsConversation`、`updateAiopsConversationTitle`、`listAiopsExecutions`；`AiopsStreamEventType` 联合类型包含 `status/delta/tool_start/tool_result/complete/error/plan/agent_start/agent_end/reflect/handoff/approval_required` |
+| `src/api/aiops-chat.ts` | `respondAiopsStream`（fetch SSE POST `/pixiu/aiops/chat/stream`，`complete` 解析、`error` 拒绝）；会话接口 `getAiopsConversation`（`id || 'current'`）、`selectAiopsConversation`（`PUT /conversations/current`）、`listAiopsConversations`、`deleteAiopsConversation`、`updateAiopsConversationTitle`、`listAiopsExecutions`；`AiopsStreamEventType` 联合类型包含 `status/delta/tool_start/tool_result/complete/error/plan/agent_start/agent_end/reflect/handoff/approval_required` |
 | `src/api/aiops-account.ts` | 模型供应商与账号的 CRUD 封装（`/pixiu/aiops/providers`、`/pixiu/aiops/accounts`）与字段映射 |
 | `src/utils/aiops-markdown.ts` + `.spec.ts` | 轻量 Markdown 渲染（标题/列表/强调/行内代码/代码块），转义原始 HTML，拒绝 `javascript:` 链接 |
 | `src/utils/aiops-history.ts` | 会话 history 解析辅助 |
@@ -811,8 +821,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 12.3 浮窗助手（`src/components/core/layouts/art-aiops-assistant/index.vue`）
 
-- 全局浮窗助手；进入时拉取账号列表并默认选中第一个账号；通过 `getAiopsConversation` 加载当前会话，历史会话列表分页（每页 5，可加载更多），支持切换会话（`selectAiopsConversation`）与清空/新建（`conversation_id` 置 0）。
-- 发送请求：`respondAiopsStream({conversation_id: id || undefined, account_id, input})`；无可用模型账号/供应商时展示跳转 `/aiops/account` 的引导链接。
+- 全局浮窗助手；打开面板时拉取账号列表（最多 100 条），默认恢复上次选择（`localStorage: pixiu-ai-float-account-id`）或选中第一个；头部右侧显示当前模型账号名 + 下拉箭头（`ElDropdown` 直角菜单），可切换并持久化，运行中禁用切换。
+- 通过 `getAiopsConversation` 加载当前会话，历史会话列表分页（每页 5，可加载更多），支持切换会话（`selectAiopsConversation`）与清空/新建（`conversation_id` 置 0）。
+- 发送请求：`respondAiopsStream({conversation_id: id || undefined, account_id, input})`，`account_id` 随头部下拉切换即时生效；无可用模型账号/供应商时展示跳转 `/aiops/account` 的引导链接。
 - 事件处理：仅处理 `status`、`delta`、`tool_start`、`tool_result`、`complete`、`error`；其余运行时新事件（`plan` / `agent_start` / `agent_end` / `reflect` / `handoff` / `approval_required` 等）按注释显式忽略。
 - 渲染与输入：回复用 `renderAiopsMarkdown` + `v-html`；内置集群名称识别、快捷提问与中文简洁回答提示（请求输入附带 `"查询类请求请用中文简洁回答，优先短句，不要长篇大论，不要大段 Markdown。"`）。
 - 已知边界：
@@ -835,7 +846,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 - 认证：AIOps 全部路由挂载于平台全局中间件之后，默认要求 JWT；`/pixiu/aiops/*` 与 `/pixiu/mcp/*` 不在匿名白名单中，AK/SK 也允许调用（AK/SK 仅禁止 `/pixiu/api-keys` 与 `/pixiu/auth/` 前缀，校验签名、时钟偏移（默认 300s）、nonce 防重放、body 摘要，写入用户上下文并刷新最近使用时间）。
 - 工具授权：`DefaultAuthorizer` 要求上下文有用户；`risk=write` 仅 root/admin；`SchemasFor` 对普通用户隐藏写工具；MCP 协议 `tools/list` 通过 `WithToolFilter` 按调用者过滤，`tools/call` 在 `Registry.Execute` 二次授权。
 - 管理动作：审批通过/拒绝（`CheckAdmin`）；外部 MCP Server 创建/更新/删除/同步（`CheckAdmin`）；provider 删除（`CheckRoot`）；内置 provider / 内置智能体禁止修改（403）。
-- 资源归属：会话、智能体、运行记录、诊断报告、RCA 报告均有归属校验（root 或 root/admin 的绕过语义因接口而异，见第 3/6/7/8 节）；账号 `Get`/`Update` 严格归属（root 不绕过）、`/respond/stream` 账号严格归属；智能体非 root 只能绑定自己的模型账号（403）。
+- 资源归属：会话、智能体、运行记录、诊断报告、RCA 报告均有归属校验（root 或 root/admin 的绕过语义因接口而异，见第 3/6/7/8 节）；账号 `Get`/`Update` 严格归属（root 不绕过）、`/chat/stream` 账号严格归属；智能体非 root 只能绑定自己的模型账号（403）。
 - 集群访问：诊断/巡检/工具均经 `clusteraccess.Resolve/Authorize` 或 `CheckResourceAccess` / `AuthorizedResourceIDs` 收敛到当前用户可访问集群。
 
 ### 13.2 凭证与敏感数据
@@ -904,7 +915,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 根因分析（RCA）流程与证据链/时间线 | 已实现：内置 `rca` 智能体 + JSON 容错解析 + 工具证据/兜底时间线 + `aiops_rca_reports` | 已实现 |
 | 审批门（Human-in-the-loop） | 已实现：策略字段、审批步骤、轮询等待、锁定校验、token 消费、审批中心 API | 已实现（内置工具全只读，写审批路径暂无内置触发源） |
 | 工具输出护栏 | 已实现：`aiops_guard` 默认开，Redact/Neutralize/WrapUntrusted/ContainsInjection | 已实现 |
-| 旧助手接口兼容 | 调整：v2 的 `pkg/controller/assistant/*` 与 `/pixiu/assistant/respond/stream` 不存在；兼容入口为 `/pixiu/aiops/respond/stream`，内部走 Runtime + 内置 assistant | 调整 |
+| 旧助手接口兼容 | 调整：v2 的 `pkg/controller/assistant/*` 与 `/pixiu/assistant/respond/stream` 不存在；兼容入口为 `/pixiu/aiops/chat/stream`，内部走 Runtime + 内置 assistant | 调整 |
 | 内置工具 `query_logs` | 占位：调用返回 `query_logs is not implemented yet` | 调整（占位） |
 | 对外 MCP Server 能力 | 调整：仅 tools 能力（`WithToolCapabilities(false)`），无 resources / prompts；StreamableHTTP 无状态 + SSE；tools/list 按调用者过滤 | 调整 |
 | 外部 MCP 传输与认证 | 调整：仅 `sse` / `streamable_http`，显式拒绝 `stdio`；认证仅 `none` / `bearer`（无 aksk 认证类型） | 调整 |
@@ -935,7 +946,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 16.1 已确认的核对项
 
-- 路由：逐文件核对 `api/server/router/aiops/` 下 9 个文件，共 49 条路由（含 6 条 `Persist=false` 的 MCP 协议透传路由 + 1 条持久化 `/pixiu/mcp/tools`、providers 5、accounts 5、conversations 7、respond 1、agents 7、runs 1、approvals 3、mcp-servers 7、diagnostics 3、rca 3）。
+- 路由：逐文件核对 `api/server/router/aiops/` 下 10 个文件（含 `aiops.go` 入口与 `sse.go`），共 49 条路由（含 6 条 `Persist=false` 的 MCP 协议透传路由 + 1 条持久化 `/pixiu/mcp/tools`、providers 5、accounts 5、conversations 7、respond 1、agents 7、runs 1、approvals 3、mcp-servers 7、diagnostics 3、rca 3）。
 - 工具：`pkg/aiops/mcp/builtin.go` 逐一核对 9 个工具名与 `query_logs` 占位实现；Registry 常量 `DefaultTimeout=30s`、`MaxOutputRunes=4000`；对外 MCP Server 名称 `pixiu-aiops` / `1.0.0`、仅 tools 能力、StreamableHTTP + SSE。
 - 数据模型：逐字段核对 `pkg/db/model/aiops*.go` 共 16 张表（providers、accounts、conversations、messages、executions、agents、agent_runs、agent_steps、approvals、alert_policies、inspection_reports、diagnostic_issues、mcp_servers、mcp_tools、quotas、rca_reports）及 `pkg/db/aiops.go` 的 16 个 DAO 访问器。
 - 智能体种子：核对 `EnsureBuiltin` 中 6 个内置智能体的名称、场景、白名单、triggers、审批策略与 memory_scope。
@@ -956,8 +967,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 16.3 未覆盖风险与验证建议
 
-- 未进行真实 LLM 联调（3 种协议端点解析、工具调用流、Anthropic/Responses 报文映射、重试边界）。
-- 未连接真实外部 MCP Server 验证 `sse` / `streamable_http` 双向交互与凭证解密链路。
+- LLM：2026-12-16 曾在本地环境用 DeepSeek（`openai_chat`）验证过对话流与 `list_clusters` 工具调用链路；`openai_responses`、`anthropic` 协议报文映射、重试边界、工具审批等仍未真机验证。
+- 外部 MCP：2026-12-16 曾在本地环境用公共 DeepWiki MCP（`streamable_http`，无认证）验证过创建/同步/注册 `mcp_deepwiki_*` 三个只读工具；`sse` 传输、Bearer 凭证解密与写工具审批链路仍未真机验证。
 - 未执行 MySQL 自动迁移验证 16 张表与新索引（含旧库升级/字段兼容）。
 - 未验证审批并发时序（审批过期、乐观锁冲突、重启后 pending 审批清理、`Consume` 幂等）。
 - 未验证前端 SSE 解析、长会话渲染、执行记录分页与浮窗交互（仅存在 3 个单测文件，且未运行）。
@@ -972,7 +983,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 1. **补齐工具面与审批真实路径**：实现 `query_logs`；在接入写工具（如重启工作负载、扩缩容）时同步补全 `write_high_risk` 的风险分级（工具风险从 read/write 二值扩展为更细粒度，或按工具元数据映射），并端到端验证审批门 + 令牌消费。
 2. **补齐自动化测试**：为 `analyzer`（8 规则 + 3 golden cases 接入 `go test`）、`rca.Parse`（JSON/中文键/回退/置信度）、`guard`（脱敏与标签中和）、`llm` 协议报文、`mcp` Registry 授权与截断、`runtime` 审批/配额/预算分支补单元测试；前端补 e2e（助手浮窗、审批、诊断/RCA 详情）。
-3. **补齐管理 API 缺口**：暴露取消运行接口（`/pixiu/aiops/runs/:runId/cancel`，接 `Runtime.Cancel`）、配额管理 API、告警策略管理 API（单例读写与前端配置页）、消息列表/检索 API。
+3. **管理 API 按需再设计**：配额、告警策略、消息列表、取消运行等闲置 HTTP API 已按“未使用即移除”原则下线，仅保留底层表/DAO（配额被 Runtime 校验、告警策略被告警分析器读取）。若后续产品需要可视化配置或取消运行，需同时设计权限、前端入口与审计后再新增，避免恢复无调用方的接口。
 4. **敏感数据治理**：将 `aiops_accounts.api_key` 纳入 `encryptutil` AES-GCM 加密存储并支持密钥轮换/迁移脚本；对外部 MCP endpoint 增加出站目标校验或白名单，降低管理员误配风险。
 5. **前后端对齐**：会话记录关键词搜索（后端支持标题过滤或移除无效参数）；浮窗消费 `plan` / `agent_start` / `agent_end` / `approval_required` 等事件以展示多步过程与审批入口，或明确保持"浮窗仅对话、审批在审批中心"的分工并移除未用类型。
 6. **可观测与成本**：为 `agent_runs` 增加成本计算（provider 定价表）与 token 趋势指标，提供 AgentOps 看板（运行成功率、工具耗时、审批等待时长、配额消耗）；导出 OpenTelemetry Trace。

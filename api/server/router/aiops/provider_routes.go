@@ -20,11 +20,29 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
+	"github.com/caoyingjunz/pixiu/api/server/router/apiregistry"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 type providerMeta struct {
 	ProviderId int64 `uri:"providerId"`
+}
+
+const providerBaseURL = aiopsBaseURL + "/providers"
+
+func (r *router) initProviderRoutes(ginEngine *gin.Engine) {
+	group := &apiregistry.Group{
+		Name:    "AI运维",
+		BaseURL: providerBaseURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "POST", RelativePath: "", Handler: r.createProvider, Description: "Create aiops provider"},
+			{Method: "PUT", RelativePath: "/:providerId", Handler: r.updateProvider, Description: "Update aiops provider"},
+			{Method: "DELETE", RelativePath: "/:providerId", Handler: r.deleteProvider, Description: "Delete aiops provider"},
+			{Method: "GET", RelativePath: "", Handler: r.listProviders, Description: "List aiops providers"},
+			{Method: "GET", RelativePath: "/:providerId", Handler: r.getProvider, Description: "Get aiops provider"},
+		},
+	}
+	group.Register(ginEngine.Group(providerBaseURL), r.c.APIResource())
 }
 
 func (r *router) createProvider(c *gin.Context) {

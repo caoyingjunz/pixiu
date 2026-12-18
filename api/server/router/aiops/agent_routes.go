@@ -17,10 +17,8 @@ limitations under the License.
 package aiops
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -302,41 +300,4 @@ func (r *router) decideApproval(c *gin.Context, approve bool) {
 		return
 	}
 	httputils.SetSuccess(c, resp)
-}
-
-func wantsEventStream(c *gin.Context) bool {
-	accept := strings.ToLower(c.GetHeader("Accept"))
-	if strings.Contains(accept, "text/event-stream") {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(c.Query("stream"))) {
-	case "true", "1", "yes":
-		return true
-	}
-	return false
-}
-
-func writeSSEHeaders(c *gin.Context) {
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
-}
-
-// 把事件流式 write 到当前 HTTP response
-func sseEmitter(c *gin.Context) func(*types.AiopsStreamEvent) error {
-	return func(event *types.AiopsStreamEvent) error {
-		if event == nil {
-			return nil
-		}
-		payload, err := json.Marshal(event)
-		if err != nil {
-			return err
-		}
-		if _, err = c.Writer.WriteString("data: " + string(payload) + "\n\n"); err != nil {
-			return err
-		}
-		c.Writer.Flush()
-		return nil
-	}
 }
