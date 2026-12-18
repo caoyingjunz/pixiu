@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,9 +54,10 @@ func RegisterBuiltin(reg *Registry, factory db.ShareDaoFactory) error {
 	tools := []*Tool{
 		{
 			Name:        "list_clusters",
-			Description: "List Pixiu Kubernetes clusters visible to the current user with name, alias, status and version.",
+			Description: "List Pixiu Kubernetes managed clusters visible to the current user with name, alias, status and version. Permission sub-cluster rows are hidden by default (same as the cluster list page); do not expose internal fields or parameter names in the final answer.",
 			InputSchema: ObjectSchema(map[string]interface{}{
-				"name": strProp("Optional fuzzy cluster name filter."),
+				"name":                 strProp("Optional fuzzy cluster name filter."),
+				"include_sub_clusters": boolProp("Administrators only. Set to true only when the calling user explicitly asks to include authorized/permission sub-clusters; never pass by default."),
 			}, nil),
 			Risk:    RiskRead,
 			Source:  SourceBuiltin,
@@ -121,6 +123,23 @@ func RegisterBuiltin(reg *Registry, factory db.ShareDaoFactory) error {
 			Risk:    RiskRead,
 			Source:  SourceBuiltin,
 			Handler: wrapMapHandler(b.handleQueryMetrics),
+		},
+		{
+			Name:        "query_metrics_range",
+			Description: "Run a PromQL range query against an accessible Prometheus datasource to get time-series points for trend/line-chart analysis. Use this instead of query_metrics when the user asks about trends, changes or charts over a time window.",
+			InputSchema: ObjectSchema(map[string]interface{}{
+				"expression": strProp("PromQL expression."),
+				"cluster":    strProp("Optional cluster name used to pick a cluster-scoped datasource."),
+				"datasource": strProp("Optional datasource name."),
+				"range":      strProp("Lookback duration such as 5m, 15m, 1h (default 5m, max 24h)."),
+				"step":       strProp("Sample step duration such as 15s, 30s, 1m (optional; auto adjusted to keep <=24 points per series)."),
+				"pod":        strProp("Optional exact pod label filter applied to returned series."),
+				"namespace":  strProp("Optional exact namespace label filter applied to returned series."),
+				"container":  strProp("Optional exact container label filter applied to returned series."),
+			}, []string{"expression"}),
+			Risk:    RiskRead,
+			Source:  SourceBuiltin,
+			Handler: wrapMapHandler(b.handleQueryMetricsRange),
 		},
 		{
 			Name:        "list_alerts",
@@ -223,9 +242,17 @@ func (b *builtin) handleListClusters(ctx context.Context, args map[string]interf
 	if nameSelector := stringArg(args, "name"); nameSelector != "" {
 		opts = append(opts, db.WithNameLike(nameSelector))
 	}
+	includeSubClusters := boolArg(args, "include_sub_clusters", false)
+	isAdmin := user.Role == model.RoleRoot || user.Role == model.RoleAdmin
+	if includeSubClusters && !isAdmin {
+		return "", fmt.Errorf("include_sub_clusters is only allowed for administrators")
+	}
 	objects, err := b.factory.Cluster().List(ctx, opts...)
 	if err != nil {
 		return "", err
+	}
+	if !includeSubClusters {
+		objects = clusteraccess.VisibleClusters(objects)
 	}
 	items := make([]map[string]interface{}, 0, len(objects))
 	for i := range objects {
@@ -239,6 +266,9 @@ func (b *builtin) handleListClusters(ctx context.Context, args map[string]interf
 			"kubernetes_version": cluster.KubernetesVersion,
 			"user_id":            cluster.UserId,
 			"connect_mode":       cluster.ConnectMode,
+			"permission_id":      cluster.PermissionId,
+			"owner_reference":    cluster.OwnerReference,
+			"is_sub_cluster":     cluster.PermissionId != 0,
 		})
 	}
 	return marshalJSON(map[string]interface{}{
@@ -747,46 +777,9 @@ func (b *builtin) handleQueryMetrics(ctx context.Context, args map[string]interf
 	clusterName := stringArg(args, "cluster")
 	datasourceName := stringArg(args, "datasource")
 
-	opts := []db.Options{
-		db.WithDatasourceType(model.DatasourceTypeAlert),
-		db.WithDatasourceSubType(model.DatasourceSubTypePrometheus),
-	}
-	if datasourceName != "" {
-		opts = append(opts, db.WithName(datasourceName))
-	}
-	list, err := b.factory.Datasource().List(ctx, opts...)
+	selected, err := b.selectMetricDatasource(ctx, clusterName, datasourceName)
 	if err != nil {
 		return "", err
-	}
-
-	candidates := make([]*model.Datasource, 0, len(list))
-	for i := range list {
-		ds := &list[i]
-		if err = controllerutil.CheckResourceAccess(ctx, b.factory, ds.UserId, types.ResourceTypeDatasource, ds.Id); err != nil {
-			continue
-		}
-		candidates = append(candidates, ds)
-	}
-	if len(candidates) == 0 {
-		return "", fmt.Errorf("no accessible prometheus datasource found")
-	}
-
-	var selected *model.Datasource
-	if clusterName == "" {
-		selected = candidates[0]
-	} else {
-		for _, ds := range candidates {
-			if ds.ClusterName == clusterName {
-				selected = ds
-				break
-			}
-			if selected == nil && ds.ClusterName == "" {
-				selected = ds
-			}
-		}
-		if selected == nil {
-			return "", fmt.Errorf("no accessible prometheus datasource found for cluster %q", clusterName)
-		}
 	}
 
 	samples, err := query.NewClient(b.factory).InstantQuery(ctx, selected, expression)
@@ -824,6 +817,169 @@ func (b *builtin) handleQueryMetrics(ctx context.Context, args map[string]interf
 		"count":      len(items),
 		"truncated":  truncated,
 		"items":      items,
+	})
+}
+
+func (b *builtin) selectMetricDatasource(ctx context.Context, clusterName, datasourceName string) (*model.Datasource, error) {
+	opts := []db.Options{
+		db.WithDatasourceType(model.DatasourceTypeAlert),
+		db.WithDatasourceSubType(model.DatasourceSubTypePrometheus),
+	}
+	if datasourceName != "" {
+		opts = append(opts, db.WithName(datasourceName))
+	}
+	list, err := b.factory.Datasource().List(ctx, opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	candidates := make([]*model.Datasource, 0, len(list))
+	for i := range list {
+		ds := &list[i]
+		if err = controllerutil.CheckResourceAccess(ctx, b.factory, ds.UserId, types.ResourceTypeDatasource, ds.Id); err != nil {
+			continue
+		}
+		candidates = append(candidates, ds)
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("no accessible prometheus datasource found")
+	}
+	if clusterName == "" {
+		return candidates[0], nil
+	}
+	var fallback *model.Datasource
+	for _, ds := range candidates {
+		if ds.ClusterName == clusterName {
+			return ds, nil
+		}
+		if fallback == nil && ds.ClusterName == "" {
+			fallback = ds
+		}
+	}
+	if fallback != nil {
+		return fallback, nil
+	}
+	return nil, fmt.Errorf("no accessible prometheus datasource found for cluster %q", clusterName)
+}
+
+func (b *builtin) handleQueryMetricsRange(ctx context.Context, args map[string]interface{}) (string, error) {
+	expression := stringArg(args, "expression", "query", "promql")
+	if expression == "" {
+		return "", fmt.Errorf("expression is required")
+	}
+	clusterName := stringArg(args, "cluster")
+	datasourceName := stringArg(args, "datasource")
+	rangeStr := strings.TrimSpace(stringArg(args, "range", "duration"))
+	if rangeStr == "" {
+		rangeStr = "5m"
+	}
+	lookback, err := time.ParseDuration(rangeStr)
+	if err != nil || lookback <= 0 {
+		return "", fmt.Errorf("invalid range %q, expected duration like 5m or 1h", rangeStr)
+	}
+	const maxRange = 24 * time.Hour
+	if lookback > maxRange {
+		lookback = maxRange
+	}
+	const maxPoints = 24
+	stepSec := int64(0)
+	if stepStr := strings.TrimSpace(stringArg(args, "step")); stepStr != "" {
+		stepDur, err := time.ParseDuration(stepStr)
+		if err != nil || stepDur <= 0 {
+			return "", fmt.Errorf("invalid step %q, expected duration like 30s or 1m", stepStr)
+		}
+		stepSec = int64(stepDur.Seconds())
+		if stepSec < 1 {
+			stepSec = 1
+		}
+	}
+	rangeSec := int64(lookback.Seconds())
+	minStep := (rangeSec + maxPoints - 2) / (maxPoints - 1)
+	if minStep < 1 {
+		minStep = 1
+	}
+	if stepSec == 0 || stepSec < minStep {
+		stepSec = minStep
+	}
+	rangeSec -= rangeSec % stepSec
+	if rangeSec < stepSec {
+		rangeSec = stepSec
+	}
+	end := time.Now().Unix()
+	start := end - rangeSec
+
+	selected, err := b.selectMetricDatasource(ctx, clusterName, datasourceName)
+	if err != nil {
+		return "", err
+	}
+	series, err := query.NewClient(b.factory).RangeQuery(ctx, selected, expression, start, end, int(stepSec))
+	if err != nil {
+		return "", err
+	}
+	podFilter := strings.TrimSpace(stringArg(args, "pod"))
+	namespaceFilter := strings.TrimSpace(stringArg(args, "namespace"))
+	containerFilter := strings.TrimSpace(stringArg(args, "container"))
+	if podFilter != "" || namespaceFilter != "" || containerFilter != "" {
+		filtered := make([]query.MetricSeries, 0, len(series))
+		for i := range series {
+			labels := series[i].Labels
+			if podFilter != "" && labels["pod"] != podFilter {
+				continue
+			}
+			if namespaceFilter != "" && labels["namespace"] != namespaceFilter {
+				continue
+			}
+			if containerFilter != "" && labels["container"] != containerFilter {
+				continue
+			}
+			filtered = append(filtered, series[i])
+		}
+		series = filtered
+	}
+	totalSeries := len(series)
+	// Deterministic order so truncation is stable across identical queries.
+	sort.SliceStable(series, func(i, j int) bool {
+		return query.FingerprintMetricLabels(series[i].Labels) < query.FingerprintMetricLabels(series[j].Labels)
+	})
+	const maxSeries = 3
+	truncated := false
+	if len(series) > maxSeries {
+		series = series[:maxSeries]
+		truncated = true
+	}
+	items := make([]map[string]interface{}, 0, len(series))
+	for i := range series {
+		s := &series[i]
+		name := query.FingerprintMetricLabels(s.Labels)
+		if len(name) > 80 {
+			name = name[:80]
+		}
+		points := make([][]interface{}, 0, len(s.Points))
+		startPoint := 0
+		if len(s.Points) > maxPoints {
+			startPoint = len(s.Points) - maxPoints
+		}
+		for pointIdx := startPoint; pointIdx < len(s.Points); pointIdx++ {
+			point := s.Points[pointIdx]
+			points = append(points, []interface{}{point.Timestamp, math.Round(point.Value*10000) / 10000})
+		}
+		items = append(items, map[string]interface{}{
+			"name":   name,
+			"points": points,
+		})
+	}
+	return marshalJSON(map[string]interface{}{
+		"datasource":            selected.Name,
+		"cluster":               selected.ClusterName,
+		"expression":            expression,
+		"start":                 start,
+		"end":                   end,
+		"step_seconds":          stepSec,
+		"series_count":          totalSeries,
+		"returned_series_count": len(items),
+		"truncated":             truncated,
+		"omitted_count":         totalSeries - len(items),
+		"series":                items,
 	})
 }
 

@@ -89,6 +89,7 @@ func AccessibleClusterIDs(ctx context.Context, factory db.ShareDaoFactory, user 
 	if err != nil {
 		return nil, err
 	}
+	objects = VisibleClusters(objects)
 	result := make([]int64, 0, len(objects))
 	for i := range objects {
 		result = append(result, objects[i].Id)

@@ -24,6 +24,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
+	"github.com/caoyingjunz/pixiu/pkg/aiops/clusteraccess"
 	diagnosticengine "github.com/caoyingjunz/pixiu/pkg/aiops/diagnostic"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -62,6 +63,7 @@ func (r *InspectionRunner) Run(ctx context.Context, input, triggerRef string) er
 	if err != nil {
 		return fmt.Errorf("list clusters for inspection: %w", err)
 	}
+	clusters = clusteraccess.VisibleClusters(clusters)
 
 	summaries := make([]string, 0, len(clusters))
 	for i := range clusters {

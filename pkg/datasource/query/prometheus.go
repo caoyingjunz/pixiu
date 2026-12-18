@@ -41,6 +41,18 @@ type MetricSample struct {
 	Annotations  map[string]string
 }
 
+// MetricPoint is one timestamped value in a range query series.
+type MetricPoint struct {
+	Timestamp int64   `json:"timestamp"`
+	Value     float64 `json:"value"`
+}
+
+// MetricSeries is one time-series returned by a Prometheus range query.
+type MetricSeries struct {
+	Labels map[string]string `json:"labels"`
+	Points []MetricPoint     `json:"points"`
+}
+
 // InstantQuery 按数据源 sub_type 执行即时查询（与实时查询选择逻辑对齐：metric 目前仅 prometheus）。
 func (c *Client) InstantQuery(ctx context.Context, ds *model.Datasource, expression string) ([]MetricSample, error) {
 	if ds == nil {
@@ -58,6 +70,127 @@ func (c *Client) InstantQuery(ctx context.Context, ds *model.Datasource, express
 		return nil, fmt.Errorf("datasource sub_type %q is not supported for metric instant query", ds.SubType)
 	default:
 		return nil, fmt.Errorf("unsupported datasource sub_type %q", ds.SubType)
+	}
+}
+
+// RangeQuery executes a PromQL range query (Prometheus /api/v1/query_range) and
+// returns time-series points for trend/chart rendering.
+func (c *Client) RangeQuery(ctx context.Context, ds *model.Datasource, expression string, start, end int64, step int) ([]MetricSeries, error) {
+	if ds == nil {
+		return nil, fmt.Errorf("datasource is nil")
+	}
+	expression = strings.TrimSpace(expression)
+	if expression == "" {
+		return nil, fmt.Errorf("empty query expression")
+	}
+	if end <= start {
+		return nil, fmt.Errorf("invalid range: end must be greater than start")
+	}
+	if step <= 0 {
+		return nil, fmt.Errorf("step must be positive")
+	}
+	switch ds.SubType {
+	case model.DatasourceSubTypePrometheus:
+		return c.prometheusRangeQuery(ctx, ds, expression, start, end, step)
+	case model.DatasourceSubTypeLoki, model.DatasourceSubTypeES:
+		return nil, fmt.Errorf("datasource sub_type %q is not supported for metric range query", ds.SubType)
+	default:
+		return nil, fmt.Errorf("unsupported datasource sub_type %q", ds.SubType)
+	}
+}
+
+func (c *Client) prometheusRangeQuery(ctx context.Context, ds *model.Datasource, promQL string, start, end int64, step int) ([]MetricSeries, error) {
+	query := url.Values{}
+	query.Set("query", promQL)
+	query.Set("start", strconv.FormatInt(start, 10))
+	query.Set("end", strconv.FormatInt(end, 10))
+	query.Set("step", strconv.Itoa(step))
+	body, status, err := c.Do(ctx, ds, Request{
+		Method:  http.MethodGet,
+		APIPath: "/api/v1/query_range",
+		Query:   query,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("prometheus query_range status %d: %s", status, truncateForError(string(body)))
+	}
+	return ParsePrometheusRangeResponse(body)
+}
+
+type prometheusMatrixItem struct {
+	Metric map[string]string `json:"metric"`
+	Values [][]interface{}   `json:"values"`
+}
+
+// ParsePrometheusRangeResponse parses Prometheus /api/v1/query_range JSON.
+func ParsePrometheusRangeResponse(body []byte) ([]MetricSeries, error) {
+	var resp prometheusAPIResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("invalid prometheus response: %w", err)
+	}
+	if !strings.EqualFold(resp.Status, "success") {
+		msg := strings.TrimSpace(resp.Error)
+		if msg == "" {
+			msg = "unknown prometheus error"
+		}
+		return nil, fmt.Errorf("prometheus status=%s error=%s", resp.Status, msg)
+	}
+	if resp.Data.ResultType != "matrix" {
+		return nil, fmt.Errorf("unexpected prometheus result type %q for range query", resp.Data.ResultType)
+	}
+	var items []prometheusMatrixItem
+	if err := json.Unmarshal(resp.Data.Result, &items); err != nil {
+		return nil, fmt.Errorf("invalid prometheus matrix: %w", err)
+	}
+	series := make([]MetricSeries, 0, len(items))
+	for _, item := range items {
+		points := make([]MetricPoint, 0, len(item.Values))
+		for _, pair := range item.Values {
+			if len(pair) < 2 {
+				continue
+			}
+			ts, ok := prometheusSampleTimestamp(pair[0])
+			if !ok {
+				continue
+			}
+			valueStr, ok := prometheusSampleValue(pair)
+			if !ok {
+				continue
+			}
+			value, err := strconv.ParseFloat(valueStr, 64)
+			if err != nil {
+				continue
+			}
+			points = append(points, MetricPoint{Timestamp: ts, Value: value})
+		}
+		if len(points) == 0 {
+			continue
+		}
+		series = append(series, MetricSeries{Labels: cloneStringMap(item.Metric), Points: points})
+	}
+	return series, nil
+}
+
+func prometheusSampleTimestamp(v interface{}) (int64, bool) {
+	switch value := v.(type) {
+	case float64:
+		return int64(value), true
+	case json.Number:
+		f, err := value.Float64()
+		if err != nil {
+			return 0, false
+		}
+		return int64(f), true
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil {
+			return 0, false
+		}
+		return int64(f), true
+	default:
+		return 0, false
 	}
 }
 
