@@ -19,7 +19,9 @@ package options
 import (
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -94,8 +96,16 @@ type Options struct {
 }
 
 func NewOptions() (*Options, error) {
+	engine := gin.New()
+	engine.Use(gin.Logger(), gin.CustomRecovery(func(c *gin.Context, _ any) {
+		// 流式响应已提交时交由 net/http 中断传输，避免把残缺文件标记为成功。
+		if c.Writer.Written() {
+			panic(http.ErrAbortHandler)
+		}
+		c.AbortWithStatus(http.StatusInternalServerError)
+	}))
 	return &Options{
-		HttpEngine: gin.Default(), // 初始化默认 api 路由
+		HttpEngine: engine,
 		ConfigFile: defaultConfigFile,
 	}, nil
 }
@@ -135,6 +145,9 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	if o.ComponentConfig.Worker.WorkDir == "" {
 		o.ComponentConfig.Worker.WorkDir = defaultWorkDir
 	}
+	if o.ComponentConfig.SQLImport.DataDir == "" {
+		o.ComponentConfig.SQLImport.DataDir = filepath.Join(o.ComponentConfig.Worker.WorkDir, "sql-imports")
+	}
 	if o.ComponentConfig.Worker.DeployTimeout <= 0 {
 		o.ComponentConfig.Worker.DeployTimeout = defaultDeployTimeout
 	}
@@ -170,6 +183,9 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	}
 
 	if err := o.ComponentConfig.Valid(); err != nil {
+		return err
+	}
+	if err := o.ComponentConfig.SQLImport.Validate(); err != nil {
 		return err
 	}
 

@@ -23,6 +23,7 @@ import (
 	mysqlcontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension/mysql"
 	postgrescontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension/postgres"
 	rediscontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension/redis"
+	"github.com/caoyingjunz/pixiu/pkg/controller/extension/sqlimport"
 	objectstoragecontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension/storage"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 )
@@ -38,6 +39,7 @@ type Interface interface {
 	Mysql() mysqlcontroller.Interface
 	Postgres() postgrescontroller.Interface
 	ObjectStorage() objectstoragecontroller.Interface
+	SQLImports() *sqlimport.Manager
 }
 
 type controller struct {
@@ -46,6 +48,7 @@ type controller struct {
 	mysql         mysqlcontroller.Interface
 	postgres      postgrescontroller.Interface
 	objectStorage objectstoragecontroller.Interface
+	sqlImports    *sqlimport.Manager
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
@@ -55,6 +58,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 		mysql:         mysqlcontroller.New(cfg, f),
 		postgres:      postgrescontroller.New(cfg, f),
 		objectStorage: objectstoragecontroller.New(cfg, f),
+		sqlImports:    sqlimport.NewManager(cfg.SQLImport),
 	}
 }
 
@@ -67,3 +71,4 @@ func (c *controller) Mysql() mysqlcontroller.Interface {
 }
 func (c *controller) Postgres() postgrescontroller.Interface           { return c.postgres }
 func (c *controller) ObjectStorage() objectstoragecontroller.Interface { return c.objectStorage }
+func (c *controller) SQLImports() *sqlimport.Manager                   { return c.sqlImports }
