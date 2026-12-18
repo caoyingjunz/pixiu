@@ -480,7 +480,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioInspection,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioInspection),
-			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","run_diagnostic","query_metrics_range"]`,
+			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","query_logs","run_diagnostic","query_metrics_range"]`,
 			Triggers:       `["cron"]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -496,7 +496,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioAlertAnalysis,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioAlertAnalysis),
-			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","describe_change","run_diagnostic","query_metrics_range"]`,
+			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","query_logs","describe_change","run_diagnostic","query_metrics_range"]`,
 			Triggers:       `["alert"]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -512,7 +512,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioRCA,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioRCA),
-			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","run_diagnostic","query_metrics_range"]`,
+			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","query_logs","run_diagnostic","query_metrics_range"]`,
 			Triggers:       `[]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -528,7 +528,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Version:        1,
 			Scenario:       model.AgentScenarioChange,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioChange),
-			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","describe_change","run_diagnostic","query_metrics_range"]`,
+			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","query_logs","describe_change","run_diagnostic","query_metrics_range"]`,
 			Triggers:       `[]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
@@ -574,11 +574,17 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
 				updates["system_prompt"] = item.SystemPrompt
 			}
-			if strings.Contains(existing[0].ToolsWhitelist, `"search_runbook"`) {
-				cleaned := strings.ReplaceAll(existing[0].ToolsWhitelist, `,"search_runbook"`, "")
-				cleaned = strings.ReplaceAll(cleaned, `"search_runbook",`, "")
-				cleaned = strings.ReplaceAll(cleaned, `"search_runbook"`, "")
-				updates["tools_whitelist"] = cleaned
+			whitelist := existing[0].ToolsWhitelist
+			if strings.Contains(whitelist, `"search_runbook"`) {
+				whitelist = strings.ReplaceAll(whitelist, `,"search_runbook"`, "")
+				whitelist = strings.ReplaceAll(whitelist, `"search_runbook",`, "")
+				whitelist = strings.ReplaceAll(whitelist, `"search_runbook"`, "")
+				updates["tools_whitelist"] = whitelist
+			}
+			// 日志数据源查询工具上线：已包含 get_pod_logs 的内置智能体补充 query_logs 白名单
+			if strings.Contains(whitelist, `"get_pod_logs"`) && !strings.Contains(whitelist, `"query_logs"`) {
+				whitelist = strings.Replace(whitelist, `"get_pod_logs"`, `"get_pod_logs","query_logs"`, 1)
+				updates["tools_whitelist"] = whitelist
 			}
 			if len(updates) > 0 {
 				if err = c.factory.Aiops().Agent().Update(ctx, existing[0].Id, existing[0].ResourceVersion, updates); err != nil {
