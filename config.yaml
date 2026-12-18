@@ -37,20 +37,6 @@ mysql:
   port: 3306
   name: pixiu
 
-sql_import:
-  # Match Nginx's 1025 MiB upload limit; total duration is unlimited by default.
-  max_file_bytes: 1074790400
-  total_timeout_seconds: 0
-  statement_timeout_seconds: 0
-  max_statement_bytes: 67108864
-  max_concurrent: 2
-  max_concurrent_datasource: 1
-  # Use a persistent local directory in production.
-  # data_dir: /etc/pixiu/sql-imports
-  max_temp_bytes: 0
-  upload_idle_seconds: 120
-  retention_hours: 24
-
 worker:
   # 默认是 /etc/pixiu, 如果指定则需要修改挂载路径
   #work_dir: /etc/pixiu
