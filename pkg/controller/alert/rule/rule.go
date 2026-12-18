@@ -29,6 +29,7 @@ import (
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/engine"
+	"github.com/caoyingjunz/pixiu/pkg/controller/alert/notify"
 	ctrlutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -81,26 +82,28 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAlertRuleReque
 		return err
 	}
 	_, err = c.factory.Alert().Rule().Create(ctx, &model.AlertRule{
-		Name:             req.Name,
-		Description:      req.Description,
-		RuleType:         req.RuleType,
-		Duration:         normalizedDuration,
-		EvalInterval:     engine.NormalizeEvalInterval(req.EvalInterval),
-		NotifyRepeatStep: engine.ResolveNotifyRepeatStep(req.NotifyRepeatStep),
-		NotifyMaxNumber:  engine.ResolveNotifyMaxNumber(req.NotifyMaxNumber),
-		ScopeType:        req.ScopeType,
-		ScopeValue:       req.ScopeValue,
-		NotifyChannels:   req.NotifyChannels,
-		NotifyTemplate:   req.NotifyTemplate,
-		RuleConfig:       normalizedConfig,
-		EnableDaysOfWeek: engine.NormalizeEnableDaysOfWeek(req.EnableDaysOfWeek),
-		EnableStime:      engine.NormalizeEnableTime(req.EnableStime),
-		EnableEtime:      engine.NormalizeEnableTime(req.EnableEtime),
-		DatasourceId:     req.DatasourceId,
-		Enabled:          enabled,
-		CreatedBy:        createdBy,
-		Extension:        req.Extension,
-		Labels:           labels,
+		Name:                req.Name,
+		Description:         req.Description,
+		RuleType:            req.RuleType,
+		Duration:            normalizedDuration,
+		EvalInterval:        engine.NormalizeEvalInterval(req.EvalInterval),
+		NotifyRepeatStep:    engine.ResolveNotifyRepeatStep(req.NotifyRepeatStep),
+		NotifyMaxNumber:     engine.ResolveNotifyMaxNumber(req.NotifyMaxNumber),
+		NotifyGroupWait:     notify.ResolveGroupWait(req.NotifyGroupWait),
+		NotifyGroupInterval: notify.ResolveGroupInterval(req.NotifyGroupInterval),
+		ScopeType:           req.ScopeType,
+		ScopeValue:          req.ScopeValue,
+		NotifyChannels:      req.NotifyChannels,
+		NotifyTemplate:      req.NotifyTemplate,
+		RuleConfig:          normalizedConfig,
+		EnableDaysOfWeek:    engine.NormalizeEnableDaysOfWeek(req.EnableDaysOfWeek),
+		EnableStime:         engine.NormalizeEnableTime(req.EnableStime),
+		EnableEtime:         engine.NormalizeEnableTime(req.EnableEtime),
+		DatasourceId:        req.DatasourceId,
+		Enabled:             enabled,
+		CreatedBy:           createdBy,
+		Extension:           req.Extension,
+		Labels:              labels,
 	})
 	if err != nil {
 		klog.Errorf("failed to create alert rule(%s): %v", req.Name, err)
@@ -153,6 +156,12 @@ func (c *controller) Update(ctx context.Context, ruleId int64, req *types.Update
 	}
 	if req.NotifyMaxNumber != nil {
 		updates["notify_max_number"] = engine.NormalizeNotifyMaxNumber(*req.NotifyMaxNumber)
+	}
+	if req.NotifyGroupWait != nil {
+		updates["notify_group_wait"] = notify.ResolveGroupWait(req.NotifyGroupWait)
+	}
+	if req.NotifyGroupInterval != nil {
+		updates["notify_group_interval"] = notify.ResolveGroupInterval(req.NotifyGroupInterval)
 	}
 	if req.ScopeType != nil {
 		updates["scope_type"] = *req.ScopeType
@@ -593,28 +602,32 @@ func (c *controller) modelToExportItem(object *model.AlertRule, dsNameByID map[i
 	enabled := object.Enabled
 	notifyRepeatStep := engine.NormalizeNotifyRepeatStep(object.NotifyRepeatStep)
 	notifyMaxNumber := engine.NormalizeNotifyMaxNumber(object.NotifyMaxNumber)
+	notifyGroupWait := notify.NormalizeGroupWait(object.NotifyGroupWait)
+	notifyGroupInterval := notify.NormalizeGroupInterval(object.NotifyGroupInterval)
 
 	return types.AlertRuleExportItem{
 		CreateAlertRuleRequest: types.CreateAlertRuleRequest{
-			Name:             object.Name,
-			Description:      object.Description,
-			RuleType:         object.RuleType,
-			Duration:         object.Duration,
-			EvalInterval:     engine.NormalizeEvalInterval(object.EvalInterval),
-			NotifyRepeatStep: &notifyRepeatStep,
-			NotifyMaxNumber:  &notifyMaxNumber,
-			ScopeType:        object.ScopeType,
-			ScopeValue:       object.ScopeValue,
-			NotifyChannels:   object.NotifyChannels,
-			NotifyTemplate:   object.NotifyTemplate,
-			RuleConfig:       object.RuleConfig,
-			EnableDaysOfWeek: object.EnableDaysOfWeek,
-			EnableStime:      engine.NormalizeEnableTime(object.EnableStime),
-			EnableEtime:      engine.NormalizeEnableTime(object.EnableEtime),
-			DatasourceId:     object.DatasourceId,
-			Enabled:          &enabled,
-			Extension:        object.Extension,
-			Labels:           object.Labels,
+			Name:                object.Name,
+			Description:         object.Description,
+			RuleType:            object.RuleType,
+			Duration:            object.Duration,
+			EvalInterval:        engine.NormalizeEvalInterval(object.EvalInterval),
+			NotifyRepeatStep:    &notifyRepeatStep,
+			NotifyMaxNumber:     &notifyMaxNumber,
+			NotifyGroupWait:     &notifyGroupWait,
+			NotifyGroupInterval: &notifyGroupInterval,
+			ScopeType:           object.ScopeType,
+			ScopeValue:          object.ScopeValue,
+			NotifyChannels:      object.NotifyChannels,
+			NotifyTemplate:      object.NotifyTemplate,
+			RuleConfig:          object.RuleConfig,
+			EnableDaysOfWeek:    object.EnableDaysOfWeek,
+			EnableStime:         engine.NormalizeEnableTime(object.EnableStime),
+			EnableEtime:         engine.NormalizeEnableTime(object.EnableEtime),
+			DatasourceId:        object.DatasourceId,
+			Enabled:             &enabled,
+			Extension:           object.Extension,
+			Labels:              object.Labels,
 		},
 		DatasourceName:     datasourceName,
 		NotifyChannelNames: notifyChannelNames,
@@ -643,11 +656,13 @@ func modelToType(object *model.AlertRule) *types.AlertRule {
 		PixiuMeta: types.PixiuMeta{Id: object.Id, ResourceVersion: object.ResourceVersion},
 		TimeMeta:  types.TimeMeta{GmtCreate: object.GmtCreate, GmtModified: object.GmtModified},
 		Name:      object.Name, Description: object.Description, RuleType: object.RuleType,
-		Duration:         object.Duration,
-		EvalInterval:     engine.NormalizeEvalInterval(object.EvalInterval),
-		NotifyRepeatStep: engine.NormalizeNotifyRepeatStep(object.NotifyRepeatStep),
-		NotifyMaxNumber:  engine.NormalizeNotifyMaxNumber(object.NotifyMaxNumber),
-		ScopeType:        object.ScopeType, ScopeValue: object.ScopeValue,
+		Duration:            object.Duration,
+		EvalInterval:        engine.NormalizeEvalInterval(object.EvalInterval),
+		NotifyRepeatStep:    engine.NormalizeNotifyRepeatStep(object.NotifyRepeatStep),
+		NotifyMaxNumber:     engine.NormalizeNotifyMaxNumber(object.NotifyMaxNumber),
+		NotifyGroupWait:     notify.NormalizeGroupWait(object.NotifyGroupWait),
+		NotifyGroupInterval: notify.NormalizeGroupInterval(object.NotifyGroupInterval),
+		ScopeType:           object.ScopeType, ScopeValue: object.ScopeValue,
 		NotifyChannels:   object.NotifyChannels,
 		NotifyTemplate:   object.NotifyTemplate,
 		RuleConfig:       object.RuleConfig,

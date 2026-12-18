@@ -19,7 +19,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,19 +39,7 @@ func (s *SilenceManager) LoadActive(ctx context.Context, now time.Time) ([]model
 }
 
 func (s *SilenceManager) IsSilenced(silences []model.AlertSilence, rule *model.AlertRule, sample MetricSample) bool {
-	labels := map[string]string{
-		"rule_id":       strconv.FormatInt(rule.Id, 10),
-		"rule_name":     rule.Name,
-		"resource_type": sample.ResourceType,
-		"resource_name": sample.ResourceName,
-		"namespace":     sample.Namespace,
-	}
-	if promQl := GetRulePromQl(rule); promQl != "" {
-		labels["prom_ql"] = promQl
-	}
-	for key, value := range sample.Labels {
-		labels[key] = value
-	}
+	labels := BuildTargetLabels(rule, sample)
 
 	for i := range silences {
 		if matchSilence(&silences[i], labels) {

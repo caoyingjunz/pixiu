@@ -29,6 +29,7 @@ func init() {
 		&AlertNotification{},
 		&AlertChannel{},
 		&AlertSilence{},
+		&AlertInhibition{},
 	)
 }
 
@@ -93,26 +94,28 @@ const (
 type AlertRule struct {
 	pixiu.Model
 
-	Name             string         `gorm:"column:name;type:varchar(128);not null;index:idx_alert_rules_name" json:"name"`
-	Description      string         `gorm:"column:description;type:text" json:"description"`
-	RuleType         AlertRuleType  `gorm:"column:rule_type;not null" json:"rule_type"`
-	Duration         int            `gorm:"column:duration;default:0" json:"duration"`
-	EvalInterval     int            `gorm:"column:eval_interval;default:15" json:"eval_interval"`
-	NotifyRepeatStep int            `gorm:"column:notify_repeat_step;default:5" json:"notify_repeat_step"` // minutes; 0 means no repeat notify
-	NotifyMaxNumber  int            `gorm:"column:notify_max_number;default:0" json:"notify_max_number"`   // 0 means unlimited
-	ScopeType        AlertScopeType `gorm:"column:scope_type;not null" json:"scope_type"`
-	ScopeValue       string         `gorm:"column:scope_value;type:text" json:"scope_value"`
-	NotifyChannels   string         `gorm:"column:notify_channels;type:varchar(256)" json:"notify_channels"` // alert_channels ID list, comma separated
-	NotifyTemplate   string         `gorm:"column:notify_template;type:text" json:"notify_template"`
-	RuleConfig       string         `gorm:"column:rule_config;type:text" json:"rule_config"`                                   // JSON: multiple alert conditions
-	EnableDaysOfWeek string         `gorm:"column:enable_days_of_week;type:varchar(64);default:''" json:"enable_days_of_week"` // space separated: 0 1 2 3 4 5 6, empty means all days
-	EnableStime      string         `gorm:"column:enable_stime;type:varchar(16);default:'00:00'" json:"enable_stime"`
-	EnableEtime      string         `gorm:"column:enable_etime;type:varchar(16);default:'00:00'" json:"enable_etime"`
-	DatasourceId     int64          `gorm:"column:datasource_id;default:0" json:"datasource_id"`
-	Enabled          bool           `gorm:"column:enabled;default:true;not null;index:idx_alert_rules_enabled" json:"enabled"`
-	CreatedBy        string         `gorm:"column:created_by;type:varchar(128)" json:"created_by"`
-	Extension        string         `gorm:"column:extension;type:text" json:"extension"`
-	Labels           string         `gorm:"column:labels;type:text" json:"labels"` // 规则的自定义标签，会追加到事件和通知对象里，如果事件或者通知有相同的key，则优先级 通知>事件>规则
+	Name                string         `gorm:"column:name;type:varchar(128);not null;index:idx_alert_rules_name" json:"name"`
+	Description         string         `gorm:"column:description;type:text" json:"description"`
+	RuleType            AlertRuleType  `gorm:"column:rule_type;not null" json:"rule_type"`
+	Duration            int            `gorm:"column:duration;default:0" json:"duration"`
+	EvalInterval        int            `gorm:"column:eval_interval;default:15" json:"eval_interval"`
+	NotifyRepeatStep    int            `gorm:"column:notify_repeat_step;default:5" json:"notify_repeat_step"`         // minutes; 0 means no repeat notify
+	NotifyMaxNumber     int            `gorm:"column:notify_max_number;default:0" json:"notify_max_number"`           // 0 means unlimited
+	NotifyGroupWait     int            `gorm:"column:notify_group_wait;default:30" json:"notify_group_wait"`          // seconds; wait window before sending a notification batch
+	NotifyGroupInterval int            `gorm:"column:notify_group_interval;default:300" json:"notify_group_interval"` // seconds; min interval between batches with the same group key
+	ScopeType           AlertScopeType `gorm:"column:scope_type;not null" json:"scope_type"`
+	ScopeValue          string         `gorm:"column:scope_value;type:text" json:"scope_value"`
+	NotifyChannels      string         `gorm:"column:notify_channels;type:varchar(256)" json:"notify_channels"` // alert_channels ID list, comma separated
+	NotifyTemplate      string         `gorm:"column:notify_template;type:text" json:"notify_template"`
+	RuleConfig          string         `gorm:"column:rule_config;type:text" json:"rule_config"`                                   // JSON: multiple alert conditions
+	EnableDaysOfWeek    string         `gorm:"column:enable_days_of_week;type:varchar(64);default:''" json:"enable_days_of_week"` // space separated: 0 1 2 3 4 5 6, empty means all days
+	EnableStime         string         `gorm:"column:enable_stime;type:varchar(16);default:'00:00'" json:"enable_stime"`
+	EnableEtime         string         `gorm:"column:enable_etime;type:varchar(16);default:'00:00'" json:"enable_etime"`
+	DatasourceId        int64          `gorm:"column:datasource_id;default:0" json:"datasource_id"`
+	Enabled             bool           `gorm:"column:enabled;default:true;not null;index:idx_alert_rules_enabled" json:"enabled"`
+	CreatedBy           string         `gorm:"column:created_by;type:varchar(128)" json:"created_by"`
+	Extension           string         `gorm:"column:extension;type:text" json:"extension"`
+	Labels              string         `gorm:"column:labels;type:text" json:"labels"` // 规则的自定义标签，会追加到事件和通知对象里，如果事件或者通知有相同的key，则优先级 通知>事件>规则
 }
 
 func (AlertRule) TableName() string {
@@ -165,6 +168,11 @@ type AlertNotification struct {
 	Severity    AlertSeverity           `gorm:"column:severity;not null" json:"severity"`
 	Labels      string                  `gorm:"column:labels;type:text" json:"labels"`
 	ChannelName string                  `gorm:"column:channel_name;type:varchar(128)" json:"channel_name"`
+	GroupKey    string                  `gorm:"column:group_key;type:varchar(256);default:'';index:idx_alert_notifications_group_key" json:"group_key"`
+	EventIds    string                  `gorm:"column:event_ids;type:text" json:"event_ids"` // JSON array of event IDs in this batch, e.g. "[20220801,20220802]"
+	EventCount  int                     `gorm:"column:event_count;default:1" json:"event_count"`
+	ScheduledAt *time.Time              `gorm:"column:scheduled_at;type:datetime" json:"scheduled_at"`
+	SentAt      *time.Time              `gorm:"column:sent_at;type:datetime" json:"sent_at"`
 }
 
 func (AlertNotification) TableName() string {
@@ -205,4 +213,22 @@ type AlertSilence struct {
 
 func (AlertSilence) TableName() string {
 	return "alert_silences"
+}
+
+// AlertInhibition stores inhibition rules: when a source alert is firing, matched target alerts are suppressed.
+type AlertInhibition struct {
+	pixiu.Model
+
+	Name              string `gorm:"column:name;type:varchar(128);not null" json:"name"`
+	Description       string `gorm:"column:description;type:text" json:"description"`
+	SourceMatchLabels string `gorm:"column:source_match_labels;type:text" json:"source_match_labels"`
+	TargetMatchLabels string `gorm:"column:target_match_labels;type:text" json:"target_match_labels"`
+	EqualLabels       string `gorm:"column:equal_labels;type:varchar(512)" json:"equal_labels"`
+	Enabled           bool   `gorm:"column:enabled;default:true;not null;index:idx_alert_inhibitions_enabled" json:"enabled"`
+	CreatedBy         string `gorm:"column:created_by;type:varchar(128)" json:"created_by"`
+	Extension         string `gorm:"column:extension;type:text" json:"extension"`
+}
+
+func (AlertInhibition) TableName() string {
+	return "alert_inhibitions"
 }
