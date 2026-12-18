@@ -20,11 +20,29 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
+	"github.com/caoyingjunz/pixiu/api/server/router/apiregistry"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 type accountMeta struct {
 	AccountId int64 `uri:"accountId" binding:"required"`
+}
+
+const accountBaseURL = aiopsBaseURL + "/accounts"
+
+func (r *router) initAccountRoutes(ginEngine *gin.Engine) {
+	group := &apiregistry.Group{
+		Name:    "AI运维",
+		BaseURL: accountBaseURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "POST", RelativePath: "", Handler: r.createAccount, Description: "Create aiops account"},
+			{Method: "PUT", RelativePath: "/:accountId", Handler: r.updateAccount, Description: "Update aiops account"},
+			{Method: "DELETE", RelativePath: "/:accountId", Handler: r.deleteAccount, Description: "Delete aiops account"},
+			{Method: "GET", RelativePath: "", Handler: r.listAccounts, Description: "List aiops accounts"},
+			{Method: "GET", RelativePath: "/:accountId", Handler: r.getAccount, Description: "Get aiops account"},
+		},
+	}
+	group.Register(ginEngine.Group(accountBaseURL), r.c.APIResource())
 }
 
 func (r *router) createAccount(c *gin.Context) {
