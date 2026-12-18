@@ -177,6 +177,11 @@ const (
 func gracefulShutdown(opt *options.Options, servers ...*http.Server) {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
 	defer cancel()
+	if opt.Controller != nil {
+		if err := opt.Controller.Extension().SQLImports().Close(ctx); err != nil {
+			klog.Errorf("failed to stop SQL imports: %v", err)
+		}
+	}
 	for _, srv := range servers {
 		if srv == nil {
 			continue

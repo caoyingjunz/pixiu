@@ -26,6 +26,7 @@ import (
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/api/server/router/apiregistry"
 	"github.com/caoyingjunz/pixiu/api/server/router/extension/sqlbackup"
+	"github.com/caoyingjunz/pixiu/api/server/router/extension/sqlimport"
 	"github.com/caoyingjunz/pixiu/cmd/app/options"
 	"github.com/caoyingjunz/pixiu/pkg/controller"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -183,7 +184,9 @@ func (r *router) tables(c *gin.Context) {
 		return
 	}
 	var e error
-	if c.Request.URL.Query().Has("metadata") {
+	if c.Query("namesOnly") == "true" {
+		res.Result, e = r.c.Extension().Postgres().ListTableNames(c, m.DatasourceId, o.Database, o.Schema)
+	} else if c.Request.URL.Query().Has("metadata") {
 		var metadata types.TableMetadataOptions
 		if e = c.ShouldBindQuery(&metadata); e != nil {
 			httputils.SetFailed(c, res, e)
@@ -301,9 +304,15 @@ func (r *router) importSQL(c *gin.Context) {
 		return
 	}
 
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, types.PostgresImportMaxBytes)
+	body := c.Request.Body
 	defer body.Close()
-	result, err := r.c.Extension().Postgres().ImportSQL(c, m.DatasourceId, c.Query("database"), body)
+	size := c.Request.ContentLength
+	if size < 0 {
+		size = 0
+	}
+	result, err := sqlimport.Legacy(c, r.c.Extension(), types.SQLImportRequest{
+		Engine: "postgres", DatasourceID: m.DatasourceId, Database: c.Query("database"), SizeBytes: size,
+	}, body)
 	if err != nil {
 		httputils.SetFailed(c, res, err)
 		return
@@ -317,9 +326,23 @@ func (r *router) backupFile(c *gin.Context) {
 	var req struct {
 		types.PostgresBackupRequest
 		Filename string `json:"filename"`
+		Direct   bool   `json:"direct"`
 	}
 	if err := httputils.ShouldBindAny(c, &req, &m, nil); err != nil {
 		httputils.SetFailed(c, httputils.NewResponse(), err)
+		return
+	}
+	if req.Direct {
+		user, err := httputils.GetUserFromContext(c)
+		if err != nil {
+			httputils.SetFailed(c, httputils.NewResponse(), err)
+			return
+		}
+		generate := func(ctx context.Context, dst io.Writer) (*types.SQLBackupSummary, error) {
+			ctx = httputils.WithUserContext(ctx, user)
+			return r.c.Extension().Postgres().WriteBackup(ctx, m.DatasourceId, &req.PostgresBackupRequest, dst)
+		}
+		sqlbackup.ServeDirect(c, req.Filename, generate)
 		return
 	}
 	sqlbackup.Serve(c, req.Filename, func(ctx context.Context, dst io.Writer) (*types.SQLBackupSummary, error) {

@@ -46,6 +46,7 @@ type Config struct {
 	KubeGateway KubeGatewayOptions      `yaml:"kube_gateway"`
 	AKSK        AKSKOptions             `yaml:"aksk"`
 	Runtime     RuntimeOptions          `yaml:"runtime"`
+	SQLImport   SQLImportOptions        `yaml:"sql_import"`
 
 	AlertHistory jobmanager.AlertHistoryOptions `yaml:"alert"`
 	// CronHpaHistory 定时扩缩容执行历史清理配置
