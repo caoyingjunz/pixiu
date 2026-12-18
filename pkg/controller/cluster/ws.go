@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,14 +66,7 @@ func (c *cluster) WsPodHandler(ctx context.Context, opt *types.WebShellOptions, 
 	defer stopHeartbeat()
 	klog.Infof("connecting to %s/%s,", opt.Namespace, opt.Pod)
 
-	cmd := opt.Command
-	if len(cmd) == 0 {
-		cmd = "/bin/bash"
-	}
-	execCommand := []string{cmd}
-	if len(opt.CommandArgs) > 0 {
-		execCommand = opt.CommandArgs
-	}
+	execCommand := buildPodExecCommand(opt.Command, opt.CommandArgs)
 
 	// 组装 POST 请求
 	req := cs.Client.CoreV1().RESTClient().Post().
@@ -112,6 +106,29 @@ func (c *cluster) WsPodHandler(ctx context.Context, opt *types.WebShellOptions, 
 }
 
 var BufPool = sync.Pool{New: func() interface{} { return new(bytes.Buffer) }}
+
+// buildPodExecCommand 注入 TERM=xterm-256color 以支持彩色输出；默认 bash 不可用时回退 /bin/sh。
+func buildPodExecCommand(cmd string, commandArgs []string) []string {
+	const termPrefix = "export TERM=xterm-256color; "
+	if len(commandArgs) > 0 {
+		args := make([]string, 0, len(commandArgs)+4)
+		args = append(args, "/bin/sh", "-c", termPrefix+`exec "$@"`, "pixiu-exec")
+		args = append(args, commandArgs...)
+		return args
+	}
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		trimmed = "/bin/bash"
+	}
+	if trimmed == "/bin/bash" || trimmed == "bash" {
+		// 未配置 PS1 时补彩色提示符
+		script := termPrefix +
+			`if [ -z "$PS1" ]; then export PS1='\[\033[01;32m\]\u@\h\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ '; fi; ` +
+			`if [ -x /bin/bash ]; then exec /bin/bash -i; fi; exec /bin/sh`
+		return []string{"/bin/sh", "-c", script}
+	}
+	return []string{"/bin/sh", "-c", termPrefix + `exec "$0"`, trimmed}
+}
 
 func (c *cluster) WsNodeHandler(ctx context.Context, req types.WebSSHRequest, w http.ResponseWriter, r *http.Request) error {
 	sshConfig, err := c.ResolveSSHConfigForHost(ctx, req.Host)
