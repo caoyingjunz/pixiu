@@ -20,12 +20,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/labelmap"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
+	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
 const maxNotifyRetry = 3
@@ -56,9 +58,7 @@ func (n *Manager) EnqueueForEvent(ctx context.Context, rule *model.AlertRule, ev
 		channelByID[channels[i].Id] = channels[i]
 	}
 
-	// 根据模板发送内容（暂不使用 title）
-	content := buildNotificationContent(rule, event, recovered)
-
+	now := time.Now()
 	for _, channelID := range channelIDs {
 		channel, ok := channelByID[channelID]
 		if !ok {
@@ -72,25 +72,105 @@ func (n *Manager) EnqueueForEvent(ctx context.Context, rule *model.AlertRule, ev
 			continue
 		}
 
-		if _, err = n.factory.Alert().Notification().Create(ctx, &model.AlertNotification{
-			EventId:     event.Id,
-			RuleId:      rule.Id,
-			Channel:     channel.ChannelType,
-			Receiver:    receiver,
-			Title:       rule.Name,
-			Content:     content,
-			Status:      model.AlertNotificationStatusPending,
-			Extension:   extension,
-			Severity:    event.Severity,
-			Labels:      labelmap.BuildNotification(rule, event, nil),
-			ChannelName: channel.Name,
-		}); err != nil {
-			klog.Errorf("failed to create alert notification for rule(%d:%s) event(%d) channel(%d): %v",
+		groupKey := buildGroupKey(rule, event, recovered, &channel, receiver)
+		if err = n.enqueueForGroup(ctx, rule, event, recovered, &channel, receiver, extension, groupKey, now); err != nil {
+			klog.Errorf("failed to create or update alert notification for rule(%d:%s) event(%d) channel(%d): %v",
 				rule.Id, rule.Name, event.Id, channel.Id, err)
 			return err
 		}
 	}
 	return nil
+}
+
+// enqueueForGroup 将事件入队到 groupKey 对应的待发送聚合批次：
+// 存在 pending 批次时追加事件并重建标题/内容/级别（乐观锁冲突则退回新建批次），否则新建一条 pending 批次。
+func (n *Manager) enqueueForGroup(ctx context.Context, rule *model.AlertRule, event *model.AlertEvent, recovered bool, channel *model.AlertChannel, receiver, extension, groupKey string, now time.Time) error {
+	pending, err := n.factory.Alert().Notification().GetPendingByGroupKey(ctx, groupKey)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		ids := decodeNotificationEventIDs(pending.EventIds)
+		if len(ids) == 0 && pending.EventId > 0 {
+			ids = []int64{pending.EventId}
+		}
+		if containsInt64(ids, event.Id) {
+			klog.V(2).Infof("alert notification batch(%d) group(%s) already contains event(%d), skip append", pending.Id, groupKey, event.Id)
+			return nil
+		}
+
+		newIDs := append(append([]int64(nil), ids...), event.Id)
+		events := n.loadBatchEvents(ctx, newIDs, event)
+		updates := map[string]interface{}{
+			"event_ids":   encodeNotificationEventIDs(newIDs),
+			"event_count": len(newIDs),
+			"title":       buildBatchTitle(rule, events, recovered),
+			"content":     buildBatchContent(rule, events, recovered),
+			"severity":    batchSeverity(events, pending.Severity, event.Severity),
+		}
+		updErr := n.factory.Alert().Notification().Update(ctx, pending.Id, pending.ResourceVersion, updates)
+		if updErr == nil {
+			klog.V(2).Infof("appended event(%d) to alert notification batch(%d) group(%s), event_count=%d",
+				event.Id, pending.Id, groupKey, len(newIDs))
+			return nil
+		}
+		if !utilerrors.IsRecordNotFound(updErr) {
+			return updErr
+		}
+		// 批次已被并发 claim 或更新，退回新建一条批次
+		klog.V(2).Infof("alert notification batch(%d) group(%s) changed concurrently, creating a new batch", pending.Id, groupKey)
+	}
+
+	events := []model.AlertEvent{*event}
+	scheduledAt := now.Add(time.Duration(NormalizeGroupWait(rule.NotifyGroupWait)) * time.Second)
+	_, err = n.factory.Alert().Notification().Create(ctx, &model.AlertNotification{
+		EventId:     event.Id,
+		RuleId:      rule.Id,
+		Channel:     channel.ChannelType,
+		Receiver:    receiver,
+		Title:       buildBatchTitle(rule, events, recovered),
+		Content:     buildBatchContent(rule, events, recovered),
+		Status:      model.AlertNotificationStatusPending,
+		Extension:   extension,
+		Severity:    event.Severity,
+		Labels:      labelmap.BuildNotification(rule, event, nil),
+		ChannelName: channel.Name,
+		GroupKey:    groupKey,
+		EventIds:    encodeNotificationEventIDs([]int64{event.Id}),
+		EventCount:  1,
+		ScheduledAt: &scheduledAt,
+	})
+	return err
+}
+
+// loadBatchEvents 按事件 ID 顺序加载批次内事件（拉不到的事件跳过，当前事件缺失时用入参兜底）。
+func (n *Manager) loadBatchEvents(ctx context.Context, ids []int64, current *model.AlertEvent) []model.AlertEvent {
+	if len(ids) == 0 {
+		if current == nil {
+			return nil
+		}
+		return []model.AlertEvent{*current}
+	}
+	rows, err := n.factory.Alert().Event().List(ctx, db.WithIDIn(ids...))
+	if err != nil {
+		klog.Errorf("failed to load alert events for notification batch: %v", err)
+		rows = nil
+	}
+	byID := make(map[int64]model.AlertEvent, len(rows))
+	for i := range rows {
+		byID[rows[i].Id] = rows[i]
+	}
+	events := make([]model.AlertEvent, 0, len(ids))
+	for _, id := range ids {
+		if ev, ok := byID[id]; ok {
+			events = append(events, ev)
+			continue
+		}
+		if current != nil && current.Id == id {
+			events = append(events, *current)
+		}
+	}
+	return events
 }
 
 func resolveNotificationTargetFromChannel(channel *model.AlertChannel) (receiver, extension string, err error) {
@@ -145,7 +225,8 @@ func resolveNotificationTargetFromChannel(channel *model.AlertChannel) (receiver
 }
 
 func (n *Manager) DispatchPending(ctx context.Context) error {
-	items, err := n.factory.Alert().Notification().ListPending(ctx, 100)
+	now := time.Now()
+	items, err := n.factory.Alert().Notification().ListPendingDue(ctx, now, 100)
 	if err != nil {
 		klog.Errorf("failed to list pending notifications: %v", err)
 		return err
@@ -167,19 +248,20 @@ func (n *Manager) DispatchPending(ctx context.Context) error {
 		ruleIDs = append(ruleIDs, ruleID)
 	}
 
-	enabledRules := make(map[int64]bool, len(ruleIDs))
 	rules, err := n.factory.Alert().Rule().List(ctx, db.WithIDIn(ruleIDs...))
 	if err != nil {
 		klog.Errorf("failed to list alert rules for pending notifications: %v", err)
 		return err
 	}
+	ruleByID := make(map[int64]model.AlertRule, len(rules))
 	for i := range rules {
-		enabledRules[rules[i].Id] = rules[i].Enabled
+		ruleByID[rules[i].Id] = rules[i]
 	}
 
 	for i := range items {
 		item := items[i]
-		if !enabledRules[item.RuleId] {
+		rule, ok := ruleByID[item.RuleId]
+		if !ok || !rule.Enabled {
 			if err = n.factory.Alert().Notification().Update(ctx, item.Id, item.ResourceVersion, map[string]interface{}{
 				"status":    model.AlertNotificationStatusFailed,
 				"error_msg": "alert rule disabled or deleted",
@@ -188,6 +270,21 @@ func (n *Manager) DispatchPending(ctx context.Context) error {
 			}
 			continue
 		}
+
+		// 聚合批次按规则 notify_group_interval 节流：距上次成功发送不足间隔则保持 pending，等待下轮调度再判
+		if item.GroupKey != "" {
+			interval := NormalizeGroupInterval(rule.NotifyGroupInterval)
+			latest, latestErr := n.factory.Alert().Notification().GetLatestSentByGroupKey(ctx, item.GroupKey)
+			if latestErr != nil {
+				klog.Errorf("failed to get latest sent notification for group(%s): %v", item.GroupKey, latestErr)
+			}
+			if latest != nil && latest.SentAt != nil && now.Sub(*latest.SentAt) < time.Duration(interval)*time.Second {
+				klog.V(2).Infof("skip dispatching alert notification(%d) group(%s): within group interval %ds (last sent at %s)",
+					item.Id, item.GroupKey, interval, latest.SentAt.Format(notificationTimeLayout))
+				continue
+			}
+		}
+
 		if err = n.dispatchOne(ctx, &item); err != nil {
 			klog.Errorf("failed to dispatch alert notification(%d): %v", item.Id, err)
 		}
@@ -214,6 +311,7 @@ func (n *Manager) dispatchOne(ctx context.Context, item *model.AlertNotification
 	if sendErr == nil {
 		updates["status"] = model.AlertNotificationStatusSuccess
 		updates["error_msg"] = ""
+		updates["sent_at"] = time.Now()
 	} else {
 		updates["error_msg"] = sendErr.Error()
 		if item.RetryCount+1 >= maxNotifyRetry {

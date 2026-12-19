@@ -186,9 +186,9 @@ func (r *router) runAgent(c *gin.Context) {
 		return
 	}
 
-	if wantsEventStream(c) {
-		writeSSEHeaders(c)
-		emit := sseEmitter(c)
+	if httputils.WantsEventStream(c) {
+		httputils.WriteSSEHeaders(c)
+		emit := httputils.SSEEmitter(c)
 		if _, err = r.c.Aiops().Agent().Run(c, meta.AgentId, &req, emit); err != nil {
 			_ = emit(&types.AiopsStreamEvent{Type: "error", Stage: "failed", Message: err.Error()})
 		}

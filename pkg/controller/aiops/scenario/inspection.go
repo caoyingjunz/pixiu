@@ -92,7 +92,7 @@ func (r *InspectionRunner) Run(ctx context.Context, input, triggerRef string) er
 	if r.runner == nil {
 		return nil
 	}
-	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, input, "cron", triggerRef, extraContext); err != nil {
+	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, input, "cron", triggerRef, extraContext, nil); err != nil {
 		return fmt.Errorf("run inspection agent: %w", err)
 	}
 	return nil

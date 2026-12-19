@@ -71,7 +71,7 @@ type Interface interface {
 	ListRuns(ctx context.Context, agentId int64, listOption types.ListOptions) (interface{}, error)
 
 	EnsureBuiltin(ctx context.Context) error
-	RunBuiltin(ctx context.Context, name, input, triggerType, triggerRef, extraContext string) (*agentruntime.RunResult, error)
+	RunBuiltin(ctx context.Context, name, input, triggerType, triggerRef, extraContext string, emit func(*types.AiopsStreamEvent) error) (*agentruntime.RunResult, error)
 }
 
 type controller struct {
@@ -570,6 +570,11 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 				updates["system_prompt"] = item.SystemPrompt
 				updates["description"] = item.Description
 			}
+			// 告警分析默认提示词升级：仅当存量仍是旧版默认提示词时同步
+			if item.Name == BuiltinAgentAlertAnalysis &&
+				strings.Contains(existing[0].SystemPrompt, "输出结构固定为：1) 告警解读") {
+				updates["system_prompt"] = item.SystemPrompt
+			}
 			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用
 			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
 				updates["system_prompt"] = item.SystemPrompt
@@ -606,6 +611,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 func (c *controller) RunBuiltin(
 	ctx context.Context,
 	name, input, triggerType, triggerRef, extraContext string,
+	emit func(*types.AiopsStreamEvent) error,
 ) (*agentruntime.RunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -642,6 +648,7 @@ func (c *controller) RunBuiltin(
 		ExtraContext:      extraContext,
 		User:              root,
 		SkipMessageRecord: false,
+		Emit:              emit,
 	})
 }
 

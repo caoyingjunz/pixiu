@@ -215,7 +215,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	}
 
 	o.AlertEvaluator = jobmanager.NewAlertEvaluator(o.Factory)
-	engine.RegisterEventAnalyzer(scenario.NewAlertAnalyzer(o.Controller.Aiops().Agent(), o.Factory))
+	engine.RegisterEventAnalyzer(o.Controller.Aiops().AlertAnalyzer())
 
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {
 		upgradeCfg, err := upgrader.FromUpgradeOptions(o.ComponentConfig.Upgrade, o.ComponentConfig.Runtime)

@@ -161,6 +161,6 @@ func modelToType(object *model.AlertEvent) *types.AlertEvent {
 		ResourceNamespace: object.ResourceNamespace, ClusterId: object.ClusterId, TenantId: object.TenantId,
 		RecoverValue: object.RecoverValue, RecoverTime: object.RecoverTime,
 		LastSentAt: object.LastSentAt, NotifyCurNumber: object.NotifyCurNumber,
-		Labels: object.Labels, Annotations: object.Annotations, AiSummary: object.AiSummary, Extension: object.Extension,
+		Labels: object.Labels, Annotations: object.Annotations, AnalysisResult: object.AnalysisResult, Extension: object.Extension,
 	}
 }

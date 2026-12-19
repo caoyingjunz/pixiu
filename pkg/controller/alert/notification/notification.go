@@ -117,5 +117,7 @@ func modelToType(object *model.AlertNotification) *types.AlertNotification {
 		Title: object.Title, Content: object.Content, Status: object.Status,
 		RetryCount: object.RetryCount, ErrorMsg: object.ErrorMsg,
 		Severity: object.Severity, Labels: object.Labels, ChannelName: object.ChannelName,
+		GroupKey: object.GroupKey, EventIds: object.EventIds, EventCount: object.EventCount,
+		ScheduledAt: object.ScheduledAt, SentAt: object.SentAt,
 	}
 }
