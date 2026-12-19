@@ -65,8 +65,9 @@ type Interface interface {
 	PingAdhoc(ctx context.Context, datasourceId int64, cfg *types.RedisSourceConfig) (*types.RedisPing, error)
 	// db 为逻辑库编号（0-15）；nil 表示使用数据源配置的默认 DB；cluster 模式强制 0
 	Info(ctx context.Context, datasourceId int64, db *int) (*types.RedisInfo, error)
-	// ScanKeys cursor 透传分页：前端保存 cursor，后端无状态；count<=0 用默认值，超上限截断
-	ScanKeys(ctx context.Context, datasourceId int64, db *int, cursor uint64, match string, count int64) (*types.RedisScanResult, error)
+	// ScanKeys cursor 为不透明游标，前端原样透传；后端按部署模式编码（单机为数字游标，集群为复合游标）。
+	// node 仅集群模式生效：为空扫描所有主节点，非空仅扫描指定主节点地址
+	ScanKeys(ctx context.Context, datasourceId int64, db *int, cursor string, node string, match string, count int64) (*types.RedisScanResult, error)
 	GetKeyDetail(ctx context.Context, datasourceId int64, db *int, key string) (*types.RedisKeyDetail, error)
 	// 写操作：新增 key（仅 string）/删除 key/修改 TTL；仅管理员可调用
 	CreateKey(ctx context.Context, datasourceId int64, db *int, req *types.RedisCreateKeyRequest) error
@@ -86,7 +87,8 @@ type Interface interface {
 	GrantACLUser(ctx context.Context, datasourceId int64, req *types.RedisGrantACLUserRequest) error
 	ListSlowLogs(ctx context.Context, datasourceId int64, count int64) ([]types.RedisSlowLogItem, error)
 	ListClients(ctx context.Context, datasourceId int64) ([]types.RedisClientItem, error)
-	KillClient(ctx context.Context, datasourceId int64, id string) error
+	// KillClient 断开指定客户端；集群模式可传 node 指定所属主节点地址，缺省时在所有主节点尝试
+	KillClient(ctx context.Context, datasourceId int64, id string, node string) error
 }
 
 type controller struct {
@@ -195,6 +197,7 @@ func buildRedisClient(cfg *types.RedisSourceConfig) (goredis.UniversalClient, er
 		return goredis.NewFailoverClient(&goredis.FailoverOptions{
 			MasterName:       strings.TrimSpace(cfg.MasterName),
 			SentinelAddrs:    cfg.Addresses,
+			Username:         cfg.Username,
 			Password:         cfg.Password,
 			SentinelPassword: cfg.SentinelPassword,
 			DB:               cfg.DB,
@@ -208,6 +211,7 @@ func buildRedisClient(cfg *types.RedisSourceConfig) (goredis.UniversalClient, er
 	case types.RedisModeCluster:
 		return goredis.NewClusterClient(&goredis.ClusterOptions{
 			Addrs:           cfg.Addresses,
+			Username:        cfg.Username,
 			Password:        cfg.Password,
 			TLSConfig:       tlsConfig,
 			DialTimeout:     redisDialTimeout,
@@ -219,6 +223,7 @@ func buildRedisClient(cfg *types.RedisSourceConfig) (goredis.UniversalClient, er
 	default:
 		return goredis.NewClient(&goredis.Options{
 			Addr:            strings.TrimSpace(cfg.Address),
+			Username:        cfg.Username,
 			Password:        cfg.Password,
 			DB:              cfg.DB,
 			TLSConfig:       tlsConfig,
@@ -233,10 +238,10 @@ func buildRedisClient(cfg *types.RedisSourceConfig) (goredis.UniversalClient, er
 
 // configFingerprint 配置摘要，用于缓存失效判断
 func configFingerprint(cfg *types.RedisSourceConfig) string {
-	// tls 相关项必须纳入，否则切换开关后仍复用旧连接
-	return fmt.Sprintf("%s|%s|%s|%s|%d|%s|%t|%t",
+	// tls/username 相关项必须纳入，否则切换后仍复用旧连接
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%d|%s|%t|%t",
 		cfg.NormalizeMode(), cfg.Address, strings.Join(cfg.Addresses, ","),
-		cfg.MasterName, cfg.DB, cfg.Password, cfg.TLS, cfg.TLSSkipVerify)
+		cfg.MasterName, cfg.Username, cfg.DB, cfg.Password, cfg.TLS, cfg.TLSSkipVerify)
 }
 
 // validateRedisDatasource 校验数据源类型与外部直连约束，Ping/PingAdhoc 共用
@@ -339,6 +344,9 @@ func (c *controller) Ping(ctx context.Context, datasourceId int64) (*types.Redis
 	if err != nil {
 		return nil, err
 	}
+	if cc, ok := asClusterClient(client); ok {
+		return pingClusterClient(ctx, cc, cfg), nil
+	}
 	return pingRedisClient(ctx, client, cfg), nil
 }
 
@@ -392,6 +400,9 @@ func (c *controller) resolveAdhocConfig(ctx context.Context, datasourceId int64,
 	if cfg == nil {
 		cfg = &types.RedisSourceConfig{}
 	}
+	if cfg.Username == "" {
+		cfg.Username = saved.Redis.Username
+	}
 	if cfg.Password == "" {
 		cfg.Password = saved.Redis.Password
 	}
@@ -410,6 +421,9 @@ func (c *controller) pingAdhocConfig(ctx context.Context, cfg *types.RedisSource
 		return nil, err
 	}
 	defer func() { _ = client.Close() }()
+	if cc, ok := asClusterClient(client); ok {
+		return pingClusterClient(ctx, cc, cfg), nil
+	}
 	return pingRedisClient(ctx, client, cfg), nil
 }
 
@@ -421,6 +435,10 @@ func (c *controller) Info(ctx context.Context, datasourceId int64, db *int) (*ty
 
 	ctx, cancel := opContext(ctx)
 	defer cancel()
+
+	if cc, ok := asClusterClient(client); ok {
+		return infoClusterClient(ctx, cc)
+	}
 
 	// INFO + DBSIZE 共用一次 pipeline，省一次 RTT
 	pipe := client.Pipeline()
@@ -437,49 +455,7 @@ func (c *controller) Info(ctx context.Context, datasourceId int64, db *int) (*ty
 	if err != nil {
 		return nil, wrapRedisErr(err)
 	}
-
-	info := &types.RedisInfo{
-		RedisVersion:           parseRedisVersion(raw),
-		RedisMode:              parseInfoField(raw, "redis_mode"),
-		OS:                     parseInfoField(raw, "os"),
-		UsedMemoryHuman:        parseInfoField(raw, "used_memory_human"),
-		UptimeInSeconds:        parseInfoInt(raw, "uptime_in_seconds"),
-		ConnectedClients:       parseInfoInt(raw, "connected_clients"),
-		KeyspaceHits:           parseInfoInt(raw, "keyspace_hits"),
-		KeyspaceMisses:         parseInfoInt(raw, "keyspace_misses"),
-		TotalKeys:              dbSize,
-		UsedMemory:             parseInfoInt(raw, "used_memory"),
-		UsedMemoryRss:          parseInfoInt(raw, "used_memory_rss"),
-		UsedMemoryPeak:         parseInfoInt(raw, "used_memory_peak"),
-		UsedMemoryLua:          parseInfoInt(raw, "used_memory_lua"),
-		MaxMemory:              parseInfoInt(raw, "maxmemory"),
-		MaxMemoryHuman:         parseInfoField(raw, "maxmemory_human"),
-		MaxMemoryPolicy:        parseInfoField(raw, "maxmemory_policy"),
-		TotalSystemMemory:      parseInfoInt(raw, "total_system_memory"),
-		TotalSystemMemoryHuman: parseInfoField(raw, "total_system_memory_human"),
-		MemFragmentation:       parseInfoFloat(raw, "mem_fragmentation_ratio"),
-		TotalCommands:          parseInfoInt(raw, "total_commands_processed"),
-		InstantaneousOps:       parseInfoInt(raw, "instantaneous_ops_per_sec"),
-		EvictedKeys:            parseInfoInt(raw, "evicted_keys"),
-		ExpiredKeys:            parseInfoInt(raw, "expired_keys"),
-
-		// 连接
-		BlockedClients: parseInfoInt(raw, "blocked_clients"),
-		RejectedConns:  parseInfoInt(raw, "rejected_connections"),
-
-		// 持久化
-		RdbLastSaveStatus: parseInfoField(raw, "rdb_last_bgsave_status"),
-		RdbLastSaveTime:   parseInfoInt(raw, "rdb_last_save_time"),
-		AofEnabled:        parseInfoInt(raw, "aof_enabled"),
-
-		// 复制
-		Role:            parseInfoField(raw, "role"),
-		ConnectedSlaves: parseInfoInt(raw, "connected_slaves"),
-
-		// Keyspace 各 DB 分布
-		KeyspaceDBs: parseKeyspaceDBs(raw),
-	}
-	return info, nil
+	return buildRedisInfo(raw, dbSize), nil
 }
 
 // normalizeScanParams 归一化 SCAN 参数：match 空则用 "*"，count 限制在 (0, maxPageSize] 区间
@@ -497,7 +473,7 @@ func normalizeScanParams(match string, count int64) (string, int64) {
 }
 
 // ScanKeys cursor 透传分页浏览：前端持有 cursor，后端无状态
-func (c *controller) ScanKeys(ctx context.Context, datasourceId int64, db *int, cursor uint64, match string, count int64) (*types.RedisScanResult, error) {
+func (c *controller) ScanKeys(ctx context.Context, datasourceId int64, db *int, cursor string, node string, match string, count int64) (*types.RedisScanResult, error) {
 	client, _, err := c.clientFor(ctx, datasourceId, db)
 	if err != nil {
 		return nil, err
@@ -507,12 +483,22 @@ func (c *controller) ScanKeys(ctx context.Context, datasourceId int64, db *int, 
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
-	batch, next, err := client.Scan(ctx, cursor, match, count).Result()
+	if cc, ok := asClusterClient(client); ok {
+		return scanClusterKeys(ctx, cc, cursor, node, match, count)
+	}
+
+	numericCursor, err := parseSingleCursor(cursor)
+	if err != nil {
+		return nil, apierrors.NewError(err, http.StatusBadRequest)
+	}
+	batch, next, err := client.Scan(ctx, numericCursor, match, count).Result()
 	if err != nil {
 		return nil, wrapRedisErr(err)
 	}
 	// SCAN 可能返回空 batch 但游标未结束（COUNT 仅为提示，match 过滤严时常见），自动续扫避免前端空页
-	for len(batch) == 0 && next != 0 {
+	hops := 0
+	for len(batch) == 0 && next != 0 && hops < clusterScanMaxHops {
+		hops++
 		batch, next, err = client.Scan(ctx, next, match, count).Result()
 		if err != nil {
 			return nil, wrapRedisErr(err)
@@ -520,34 +506,12 @@ func (c *controller) ScanKeys(ctx context.Context, datasourceId int64, db *int, 
 	}
 
 	// pipeline 批量读取 TYPE/TTL，避免逐 key 串行往返
-	items := make([]types.RedisKeyItem, 0, len(batch))
-	if len(batch) > 0 {
-		pipe := client.Pipeline()
-		typeCmds := make([]*goredis.StatusCmd, len(batch))
-		ttlCmds := make([]*goredis.DurationCmd, len(batch))
-		for i, key := range batch {
-			typeCmds[i] = pipe.Type(ctx, key)
-			ttlCmds[i] = pipe.TTL(ctx, key)
-		}
-		if _, err := pipe.Exec(ctx); err != nil {
-			return nil, wrapRedisErr(err)
-		}
-		for i, key := range batch {
-			item := types.RedisKeyItem{Key: key, Type: "unknown", TTL: -1}
-			if t, err := typeCmds[i].Result(); err == nil {
-				item.Type = t
-			}
-			if ttl, err := ttlCmds[i].Result(); err == nil {
-				item.TTL = int64(ttl.Seconds())
-				if ttl < 0 {
-					item.TTL = int64(ttl) // -1 永不过期 / -2 不存在
-				}
-			}
-			items = append(items, item)
-		}
+	items, err := loadKeyItems(ctx, client, batch)
+	if err != nil {
+		return nil, wrapRedisErr(err)
 	}
 
-	return &types.RedisScanResult{Cursor: next, Keys: items}, nil
+	return &types.RedisScanResult{Cursor: strconv.FormatUint(next, 10), Keys: items}, nil
 }
 
 func (c *controller) GetKeyDetail(ctx context.Context, datasourceId int64, db *int, key string) (*types.RedisKeyDetail, error) {
@@ -686,7 +650,12 @@ func (c *controller) DeleteKeys(ctx context.Context, datasourceId int64, db *int
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
-	n, err := client.Del(ctx, cleaned...).Result()
+	var n int64
+	if _, ok := asClusterClient(client); ok {
+		n, err = deleteClusterKeys(ctx, client, cleaned)
+	} else {
+		n, err = client.Del(ctx, cleaned...).Result()
+	}
 	if err != nil {
 		return nil, wrapRedisErr(err)
 	}

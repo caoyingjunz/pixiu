@@ -43,6 +43,9 @@ func (c *controller) ListSlowLogs(ctx context.Context, datasourceId int64, count
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
+	if cc, ok := asClusterClient(client); ok {
+		return slowLogsCluster(ctx, cc, count)
+	}
 	logs, err := client.SlowLogGet(ctx, count).Result()
 	if err != nil {
 		return nil, wrapRedisAdminCmdErr(err, "读取慢日志")
@@ -75,35 +78,17 @@ func (c *controller) ListClients(ctx context.Context, datasourceId int64) ([]typ
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
+	if cc, ok := asClusterClient(client); ok {
+		return listClientsCluster(ctx, cc)
+	}
 	raw, err := client.ClientList(ctx).Result()
 	if err != nil {
 		return nil, wrapRedisAdminCmdErr(err, "读取客户端")
 	}
-	lines := strings.Split(raw, "\n")
-	items := make([]types.RedisClientItem, 0, len(lines))
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		fields := parseClientFields(line)
-		items = append(items, types.RedisClientItem{
-			ID:     fields["id"],
-			Addr:   fields["addr"],
-			Name:   fields["name"],
-			Age:    parseClientInt(fields["age"]),
-			Idle:   parseClientInt(fields["idle"]),
-			Flags:  fields["flags"],
-			DB:     fields["db"],
-			Cmd:    fields["cmd"],
-			User:   fields["user"],
-			TotMem: parseClientInt(fields["tot-mem"]),
-		})
-	}
-	return items, nil
+	return parseClientsRaw(raw, ""), nil
 }
 
-func (c *controller) KillClient(ctx context.Context, datasourceId int64, id string) error {
+func (c *controller) KillClient(ctx context.Context, datasourceId int64, id string, node string) error {
 	if err := requireRedisAdmin(ctx); err != nil {
 		return err
 	}
@@ -117,6 +102,9 @@ func (c *controller) KillClient(ctx context.Context, datasourceId int64, id stri
 	}
 	ctx, cancel := opContext(ctx)
 	defer cancel()
+	if cc, ok := asClusterClient(client); ok {
+		return killClientCluster(ctx, cc, id, strings.TrimSpace(node))
+	}
 	n, err := client.ClientKillByFilter(ctx, "ID", id).Result()
 	if err != nil {
 		return wrapRedisAdminCmdErr(err, "断开客户端")

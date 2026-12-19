@@ -420,6 +420,7 @@ type RedisSourceConfig struct {
 	Address          string   `json:"address,omitempty"`           // standalone 连接地址 host:port
 	Addresses        []string `json:"addresses,omitempty"`         // sentinel/cluster 节点地址列表
 	MasterName       string   `json:"master_name,omitempty"`       // sentinel master 名称
+	Username         string   `json:"username,omitempty"`          // ACL 用户名（Redis 6+，缺省为 default）
 	Password         string   `json:"password,omitempty"`          // 数据节点密码
 	SentinelPassword string   `json:"sentinel_password,omitempty"` // 哨兵节点密码（仅 sentinel）
 	DB               int      `json:"db,omitempty"`                // DB 编号（cluster 固定 0）
