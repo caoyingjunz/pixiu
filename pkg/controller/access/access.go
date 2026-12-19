@@ -39,9 +39,6 @@ import (
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// accessKeyEncryptSalt 未配置 encrypt_key 时的回退密钥前缀。
-const accessKeyEncryptSalt = "pixiu-access-key:"
-
 // maxAccessKeysPerUser 每个账号可持有的 API 密钥上限（统计全部未删除密钥，含禁用/过期）。
 const maxAccessKeysPerUser = 2
 
@@ -68,27 +65,15 @@ type Interface interface {
 type accessController struct {
 	cc      config.Config
 	factory db.ShareDaoFactory
+	cipher  *encryptutil.Cipher
 }
 
 func NewAccess(cfg config.Config, f db.ShareDaoFactory) Interface {
 	return &accessController{
 		cc:      cfg,
 		factory: f,
+		cipher:  encryptutil.NewCipher(encryptutil.SaltAccessKey, cfg),
 	}
-}
-
-// accessEncryptSecret 返回 API 密钥加密所使用的原始密钥：
-// 优先使用配置 encrypt_key；未配置时回退 sha256("pixiu-access-key:"+jwt_key) 派生，
-// 保证任何配置下 SecretKey 都以密文落库。
-func accessEncryptSecret(cfg config.Config) string {
-	if len(cfg.Default.EncryptKey) != 0 {
-		return cfg.Default.EncryptKey
-	}
-	return accessKeyEncryptSalt + cfg.Default.JWTKey
-}
-
-func (a *accessController) encryptKey() []byte {
-	return encryptutil.DeriveKey(accessEncryptSecret(a.cc))
 }
 
 // canManageOwnerKey 判定 caller 能否管理 owner 的密钥：
@@ -213,7 +198,7 @@ func (a *accessController) Create(ctx context.Context, req *types.CreateAccessRe
 		return nil, errors.ErrServerInternal
 	}
 
-	encrypted, err := encryptutil.Encrypt([]byte(sk), a.encryptKey())
+	encrypted, err := a.cipher.Encrypt(sk)
 	if err != nil {
 		klog.Errorf("failed to encrypt secret key: %v", err)
 		return nil, errors.ErrServerInternal
@@ -343,7 +328,7 @@ func (a *accessController) ViewSecret(ctx context.Context, accessKey string, req
 		return nil, errors.ErrInvalidPassword
 	}
 
-	plaintext, err := encryptutil.Decrypt(object.SecretKey, a.encryptKey())
+	plaintext, err := a.cipher.Decrypt(object.SecretKey)
 	if err != nil {
 		klog.Errorf("failed to decrypt access key %s secret: %v", accessKey, err)
 		return nil, errors.NewError(fmt.Errorf("解密 SecretKey 失败，请检查 encrypt_key 配置"), http.StatusInternalServerError)
@@ -486,7 +471,7 @@ func (a *accessController) VerifySignature(ctx context.Context, accessKey, canon
 	}
 
 	// 先解密再验签：禁用/过期的密钥也执行解密+验签（成本很小），确保状态判定在验签之后。
-	sk, err := encryptutil.Decrypt(object.SecretKey, a.encryptKey())
+	sk, err := a.cipher.Decrypt(object.SecretKey)
 	if err != nil {
 		klog.Errorf("failed to decrypt access key %s secret: %v", accessKey, err)
 		return nil, nil, errors.NewError(fmt.Errorf("解密 SecretKey 失败，请检查 encrypt_key 配置"), http.StatusInternalServerError)

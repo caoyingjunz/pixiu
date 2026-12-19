@@ -42,8 +42,6 @@ const (
 	StatusPending   = "pending"
 	StatusConnected = "connected"
 	StatusError     = "error"
-
-	credentialSaltPrefix = "pixiu-aiops-mcp:"
 )
 
 type Interface interface {
@@ -62,6 +60,7 @@ type controller struct {
 	factory  db.ShareDaoFactory
 	registry *mcppkg.Registry
 	server   *mcppkg.Server
+	cipher   *encryptutil.Cipher
 	mu       sync.Mutex
 }
 
@@ -71,15 +70,8 @@ func New(cfg config.Config, f db.ShareDaoFactory, registry *mcppkg.Registry, srv
 		factory:  f,
 		registry: registry,
 		server:   srv,
+		cipher:   encryptutil.NewCipher(encryptutil.SaltAIOpsMCP, cfg),
 	}
-}
-
-func (c *controller) encryptKey() []byte {
-	secret := c.cc.Default.EncryptKey
-	if secret == "" {
-		secret = credentialSaltPrefix + c.cc.Default.JWTKey
-	}
-	return encryptutil.DeriveKey(secret)
 }
 
 func (c *controller) Create(ctx context.Context, req *types.CreateMCPServerRequest) error {
@@ -515,7 +507,7 @@ func (c *controller) callExternal(ctx context.Context, serverId int64, toolName 
 func (c *controller) serverConfig(object *model.AiopsMcpServer) mcppkg.ServerConfig {
 	credential := ""
 	if object.AuthType == mcppkg.AuthTypeBearer && object.Credential != "" {
-		plaintext, err := encryptutil.Decrypt(object.Credential, c.encryptKey())
+		plaintext, err := c.cipher.Decrypt(object.Credential)
 		if err != nil {
 			klog.Errorf("failed to decrypt MCP server(%d) credential: %v", object.Id, err)
 		} else {
@@ -543,7 +535,7 @@ func (c *controller) encryptCredential(authType, plaintext, existing string) (st
 		}
 		return existing, nil
 	}
-	return encryptutil.Encrypt([]byte(plaintext), c.encryptKey())
+	return c.cipher.Encrypt(plaintext)
 }
 
 func (c *controller) ensureNameAvailable(ctx context.Context, name string, excludeId int64) error {

@@ -276,6 +276,13 @@ func (c *controller) getAccountProvider(ctx context.Context, accountId int64) (*
 	if provider == nil {
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai provider not found"), http.StatusNotFound)
 	}
+	// api_key 以密文落库，调用 AI 服务前需解密为明文。
+	plaintextAPIKey, err := c.cipher.Decrypt(account.APIKey)
+	if err != nil {
+		klog.Errorf("failed to decrypt ai account(%d) api key: %v", account.Id, err)
+		return nil, nil, apierrors.ErrServerInternal
+	}
+	account.APIKey = plaintextAPIKey
 	return account, provider, nil
 }
 

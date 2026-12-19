@@ -37,6 +37,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/scenario"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/encryptutil"
 )
 
 type Getter interface {
@@ -61,6 +62,7 @@ type Interface interface {
 type controller struct {
 	cc            config.Config
 	factory       db.ShareDaoFactory
+	cipher        *encryptutil.Cipher
 	client        *http.Client
 	provider      provider.Interface
 	account       account.Interface
@@ -98,6 +100,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 	return &controller{
 		cc:            cfg,
 		factory:       f,
+		cipher:        encryptutil.NewCipher(encryptutil.SaltAIOpsAccount, cfg),
 		client:        &http.Client{Timeout: 60 * time.Second},
 		provider:      provider.New(cfg, f),
 		account:       account.New(cfg, f),

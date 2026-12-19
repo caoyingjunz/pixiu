@@ -31,6 +31,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/encryptutil"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
@@ -45,10 +46,15 @@ type Interface interface {
 type controller struct {
 	cc      config.Config
 	factory db.ShareDaoFactory
+	cipher  *encryptutil.Cipher
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
-	return &controller{cc: cfg, factory: f}
+	return &controller{
+		cc:      cfg,
+		factory: f,
+		cipher:  encryptutil.NewCipher(encryptutil.SaltAIOpsAccount, cfg),
+	}
 }
 
 func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAccountRequest) error {
@@ -63,10 +69,16 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAccountRe
 		return apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
 	}
 
+	encryptedAPIKey, err := c.cipher.Encrypt(req.APIKey)
+	if err != nil {
+		klog.Errorf("failed to encrypt ai account api key: %v", err)
+		return apierrors.ErrServerInternal
+	}
+
 	_, err = c.factory.Aiops().Account().Create(ctx, &model.AiopsAccount{
 		UserId:     userId,
 		Name:       strings.TrimSpace(req.Name),
-		APIKey:     strings.TrimSpace(req.APIKey),
+		APIKey:     encryptedAPIKey,
 		ModelName:  strings.TrimSpace(req.Model),
 		ProviderId: req.ProviderId,
 	})
@@ -112,7 +124,12 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAccountRe
 		"provider_id": req.ProviderId,
 	}
 	if strings.TrimSpace(req.APIKey) != "" {
-		updates["api_key"] = strings.TrimSpace(req.APIKey)
+		encryptedAPIKey, err := c.cipher.Encrypt(req.APIKey)
+		if err != nil {
+			klog.Errorf("failed to encrypt ai account api key: %v", err)
+			return apierrors.ErrServerInternal
+		}
+		updates["api_key"] = encryptedAPIKey
 	}
 	if err := c.factory.Aiops().Account().Update(ctx, req.Id, req.ResourceVersion, updates); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
@@ -158,7 +175,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.AiopsAccount, er
 	if err = ensureAccountOwner(ctx, object); err != nil {
 		return nil, err
 	}
-	return modelToType(object), nil
+	return modelToType(object, c.cipher), nil
 }
 
 func (c *controller) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
@@ -194,7 +211,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 
 	items := make([]types.AiopsAccount, 0, len(objects))
 	for i := range objects {
-		items = append(items, *modelToType(&objects[i]))
+		items = append(items, *modelToType(&objects[i], c.cipher))
 	}
 	return types.PageResult{
 		PageRequest: types.PageRequest{Page: listOption.Page, Limit: listOption.Limit},
@@ -215,12 +232,19 @@ func (c *controller) ensureProvider(ctx context.Context, providerId int64) error
 	return nil
 }
 
-func modelToType(object *model.AiopsAccount) *types.AiopsAccount {
+func modelToType(object *model.AiopsAccount, cipher *encryptutil.Cipher) *types.AiopsAccount {
+	// 先解密再掩码：库里存的是密文，需还原出真实 api_key 才能展示其前缀；
+	// 解密失败时置空，掩码逻辑保证不泄露完整密钥。
+	plaintextAPIKey, err := cipher.Decrypt(object.APIKey)
+	if err != nil {
+		klog.Errorf("failed to decrypt ai account(%d) api key: %v", object.Id, err)
+		plaintextAPIKey = ""
+	}
 	result := &types.AiopsAccount{
 		PixiuMeta:  types.PixiuMeta{Id: object.Id, ResourceVersion: object.ResourceVersion},
 		TimeMeta:   types.TimeMeta{GmtCreate: object.GmtCreate, GmtModified: object.GmtModified},
 		Name:       object.Name,
-		APIKey:     maskAPIKey(object.APIKey),
+		APIKey:     maskAPIKey(plaintextAPIKey),
 		Model:      object.ModelName,
 		ProviderId: object.ProviderId,
 		UserId:     object.UserId,
@@ -250,12 +274,21 @@ func ensureAccountOwner(ctx context.Context, object *model.AiopsAccount) error {
 	return nil
 }
 
+// maskAPIKey 对 AI 账号 api_key 做返回侧脱敏：
+// 仅保留前 4 位可见，其余字符一律以固定数量的星号代替。
+// 使用固定长度掩码，避免通过掩码长度推断密钥的真实长度；
+// 存储侧仍保留明文，兼容存量数据，仅影响对外接口的返回值。
 func maskAPIKey(apiKey string) string {
+	const (
+		visiblePrefix = 4
+		maskedSuffix  = "********"
+	)
 	apiKey = strings.TrimSpace(apiKey)
-	if len(apiKey) <= 8 {
-		return "********"
+	// 过短的密钥不暴露任何明文字符，防止被反推。
+	if len(apiKey) <= visiblePrefix {
+		return maskedSuffix
 	}
-	return apiKey[:4] + "****" + apiKey[len(apiKey)-4:]
+	return apiKey[:visiblePrefix] + maskedSuffix
 }
 
 func validateAccountFields(name, apiKey, model string, providerId int64, requireAPIKey bool) error {
