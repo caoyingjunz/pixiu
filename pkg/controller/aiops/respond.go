@@ -18,7 +18,6 @@ package aiops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,6 +35,7 @@ import (
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
 	agentctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/agent"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/history"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -71,6 +71,12 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	}
 	agentObj := c.resolveAssistantAgent(ctx)
 
+	// 会话历史从 messages 表按 conversation_id 重建，不再依赖 conversations.history blob。
+	historyMsgs, err := history.LoadRecentMessages(ctx, c.factory, conversationID)
+	if err != nil {
+		klog.Warningf("failed to load conversation(%d) messages for history: %v", conversationID, err)
+	}
+
 	result, runErr := c.agentRuntime.Run(ctx, &agentruntime.RunRequest{
 		Agent:             agentObj,
 		Account:           account,
@@ -79,7 +85,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		TriggerType:       "manual",
 		RequestId:         getRequestIDFromContext(ctx),
 		ConversationId:    conversationID,
-		History:           conversationHistoryMessages(conversation),
+		History:           history.MessagesToChatMessages(historyMsgs),
 		User:              user,
 		Emit:              emit,
 		SkipMessageRecord: true,
@@ -123,7 +129,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		return nil, runErr
 	}
 
-	if persistedConversationID, persistErr := c.persistConversation(ctx, provider, conversation, modelName, req.Input, text, responseID); persistErr != nil {
+	if persistedConversationID, persistErr := c.persistConversation(ctx, provider, conversation, modelName, req.Input, responseID); persistErr != nil {
 		klog.Errorf("failed to persist ai conversation after streaming response: %v", persistErr)
 		_ = emit(&types.AiopsStreamEvent{
 			Type:    "status",
@@ -456,20 +462,17 @@ func (c *controller) maybeGenerateConversationTitle(provider *model.AiopsProvide
 	}()
 }
 
+// persistConversation 创建或更新会话元数据。会话历史已改由 messages 表承载
+// （见 recordAssistantMessage），此处不再写入 history blob，因此也不存在同会话
+// 并发追加历史时的乐观锁冲突，无需重试。
 func (c *controller) persistConversation(
 	ctx context.Context,
 	provider *model.AiopsProvider,
 	conversation *model.Conversation,
 	modelName string,
 	input string,
-	outputText string,
 	responseID string,
 ) (int64, error) {
-	history, err := appendConversationHistory(conversation, input, outputText)
-	if err != nil {
-		return 0, apierrors.ErrServerInternal
-	}
-
 	userID := int64(0)
 	if u, err := httputils.GetUserFromContext(ctx); err == nil && u != nil {
 		userID = u.Id
@@ -484,7 +487,6 @@ func (c *controller) persistConversation(
 			ModelName:          modelName,
 			Title:              title,
 			PreviousResponseId: responseID,
-			History:            history,
 		})
 		if err != nil {
 			klog.Errorf("failed to create ai conversation: %v", err)
@@ -502,7 +504,6 @@ func (c *controller) persistConversation(
 		"provider":             provider.Name,
 		"model":                modelName,
 		"previous_response_id": responseID,
-		"history":              history,
 	}
 	if err := c.factory.Aiops().Conversation().Update(ctx, conversation.Id, conversation.ResourceVersion, updates); err != nil {
 		klog.Errorf("failed to update ai conversation(%d): %v", conversation.Id, err)
@@ -511,89 +512,10 @@ func (c *controller) persistConversation(
 	return conversation.Id, nil
 }
 
-func appendConversationHistory(conversation *model.Conversation, input, outputText string) (string, error) {
-	items := make([]map[string]interface{}, 0)
-	if conversation != nil && strings.TrimSpace(conversation.History) != "" {
-		if err := json.Unmarshal([]byte(conversation.History), &items); err != nil {
-			return "", err
-		}
-	}
-
-	items = append(items, map[string]interface{}{
-		"role": "user",
-		"content": []map[string]interface{}{
-			{
-				"type": "input_text",
-				"text": input,
-			},
-		},
-	})
-	if strings.TrimSpace(outputText) != "" {
-		items = append(items, map[string]interface{}{
-			"role": "assistant",
-			"content": []map[string]interface{}{
-				{
-					"type": "output_text",
-					"text": outputText,
-				},
-			},
-		})
-	}
-
-	data, err := json.Marshal(items)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-func conversationHistoryMessages(conversation *model.Conversation) []llm.ChatMessage {
-	if conversation == nil || strings.TrimSpace(conversation.History) == "" {
-		return nil
-	}
-	var items []map[string]interface{}
-	if err := json.Unmarshal([]byte(conversation.History), &items); err != nil {
-		klog.Warningf("failed to parse conversation history: %v", err)
-		return nil
-	}
-	messages := make([]llm.ChatMessage, 0, len(items))
-	for _, item := range items {
-		role, _ := item["role"].(string)
-		role = strings.TrimSpace(role)
-		text := conversationContentText(item["content"])
-		if role == "" || strings.TrimSpace(text) == "" {
-			continue
-		}
-		messages = append(messages, llm.ChatMessage{Role: llm.Role(role), Content: text})
-	}
-	return messages
-}
-
-func conversationContentText(content interface{}) string {
-	switch value := content.(type) {
-	case string:
-		return value
-	case []interface{}:
-		parts := make([]string, 0, len(value))
-		for _, part := range value {
-			obj, ok := part.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if text, _ := obj["text"].(string); strings.TrimSpace(text) != "" {
-				parts = append(parts, text)
-			}
-		}
-		return strings.Join(parts, "\n")
-	default:
-		return ""
-	}
-}
-
 func truncateAuditText(text string) string {
 	text = strings.TrimSpace(text)
-	if len(text) <= 8000 {
-		return text
+	if runes := []rune(text); len(runes) > 4000 {
+		return string(runes[:4000])
 	}
-	return text[:8000]
+	return text
 }

@@ -26,6 +26,7 @@ import (
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
+	conversationhistory "github.com/caoyingjunz/pixiu/pkg/controller/aiops/history"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -123,7 +124,20 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.Conversation, er
 	if object == nil || (user.Role != model.RoleRoot && object.UserId != user.Id) {
 		return nil, apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
 	}
-	return modelToType(object), nil
+	result := modelToType(object)
+	c.fillHistory(ctx, result, object.Id)
+	return result, nil
+}
+
+// fillHistory 从 messages 表实时组装会话详情的 history 字段，供前端渲染对话记录。
+// 列表接口不调用此方法，避免 N+1 查询；详情/当前会话才需要完整历史。
+func (c *controller) fillHistory(ctx context.Context, result *types.Conversation, conversationID int64) {
+	msgs, err := conversationhistory.LoadRecentMessages(ctx, c.factory, conversationID)
+	if err != nil {
+		klog.Warningf("failed to load conversation(%d) messages for detail: %v", conversationID, err)
+		return
+	}
+	result.History = conversationhistory.MessagesToHistoryJSON(msgs)
 }
 
 func (c *controller) GetCurrent(ctx context.Context) (*types.Conversation, error) {
@@ -139,7 +153,9 @@ func (c *controller) GetCurrent(ctx context.Context) (*types.Conversation, error
 	if object == nil {
 		return nil, nil
 	}
-	return modelToType(object), nil
+	result := modelToType(object)
+	c.fillHistory(ctx, result, object.Id)
+	return result, nil
 }
 
 func (c *controller) SetCurrent(ctx context.Context, id int64) error {
@@ -311,6 +327,5 @@ func modelToType(object *model.Conversation) *types.Conversation {
 		Model:              object.ModelName,
 		Title:              object.Title,
 		PreviousResponseId: object.PreviousResponseId,
-		History:            object.History,
 	}
 }
