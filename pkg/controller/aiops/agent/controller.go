@@ -32,11 +32,11 @@ import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
-	accountctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/account"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/encryptutil"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
@@ -79,10 +79,16 @@ type controller struct {
 	cc      config.Config
 	factory db.ShareDaoFactory
 	runtime *agentruntime.Runtime
+	cipher  *encryptutil.Cipher
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory, rt *agentruntime.Runtime) Interface {
-	return &controller{cc: cfg, factory: f, runtime: rt}
+	return &controller{
+		cc:      cfg,
+		factory: f,
+		runtime: rt,
+		cipher:  encryptutil.NewCipher(encryptutil.SaltAIOpsAccount, cfg),
+	}
 }
 
 func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAgentRequest) error {
@@ -698,7 +704,7 @@ func (c *controller) resolveAccount(
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai provider not found"), http.StatusNotFound)
 	}
 	// api_key 以密文落库，调用 AI 服务前需解密为明文。
-	plaintextAPIKey, err := accountctrl.DecryptAPIKey(account.APIKey, c.cc)
+	plaintextAPIKey, err := c.cipher.DecryptOrPlain(account.APIKey)
 	if err != nil {
 		klog.Errorf("failed to decrypt ai account(%d) api key: %v", account.Id, err)
 		return nil, nil, apierrors.ErrServerInternal
@@ -750,7 +756,7 @@ func (c *controller) resolveBuiltinAccount(
 		return nil, nil, fmt.Errorf("ai provider(%d) not found for builtin agent %s", account.ProviderId, agentObj.Name)
 	}
 	// api_key 以密文落库，调用 AI 服务前需解密为明文。
-	plaintextAPIKey, err := accountctrl.DecryptAPIKey(account.APIKey, c.cc)
+	plaintextAPIKey, err := c.cipher.DecryptOrPlain(account.APIKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("decrypt api key for builtin agent %s: %w", agentObj.Name, err)
 	}
