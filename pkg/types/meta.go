@@ -226,7 +226,7 @@ func NewTurn(wsConn *websocket.Conn, sshClient *ssh.Client) (*Turn, error) {
 		ssh.TTY_OP_ISPEED: 14400, // input speed = 14.4kbaud
 		ssh.TTY_OP_OSPEED: 14400, // output speed = 14.4kbaud
 	}
-	if err = session.RequestPty("xterm", 150, 30, modes); err != nil {
+	if err = session.RequestPty("xterm-256color", 150, 30, modes); err != nil {
 		return nil, err
 	}
 	if err = session.Shell(); err != nil {
