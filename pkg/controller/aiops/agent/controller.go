@@ -704,7 +704,7 @@ func (c *controller) resolveAccount(
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai provider not found"), http.StatusNotFound)
 	}
 	// api_key 以密文落库，调用 AI 服务前需解密为明文。
-	plaintextAPIKey, err := c.cipher.DecryptOrPlain(account.APIKey)
+	plaintextAPIKey, err := c.cipher.Decrypt(account.APIKey)
 	if err != nil {
 		klog.Errorf("failed to decrypt ai account(%d) api key: %v", account.Id, err)
 		return nil, nil, apierrors.ErrServerInternal
@@ -756,7 +756,7 @@ func (c *controller) resolveBuiltinAccount(
 		return nil, nil, fmt.Errorf("ai provider(%d) not found for builtin agent %s", account.ProviderId, agentObj.Name)
 	}
 	// api_key 以密文落库，调用 AI 服务前需解密为明文。
-	plaintextAPIKey, err := c.cipher.DecryptOrPlain(account.APIKey)
+	plaintextAPIKey, err := c.cipher.Decrypt(account.APIKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("decrypt api key for builtin agent %s: %w", agentObj.Name, err)
 	}

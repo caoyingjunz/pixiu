@@ -234,8 +234,8 @@ func (c *controller) ensureProvider(ctx context.Context, providerId int64) error
 
 func modelToType(object *model.AiopsAccount, cipher *encryptutil.Cipher) *types.AiopsAccount {
 	// 先解密再掩码：库里存的是密文，需还原出真实 api_key 才能展示其前缀；
-	// 解密失败时原样返回（兼容存量明文），掩码逻辑保证不泄露完整密钥。
-	plaintextAPIKey, err := cipher.DecryptOrPlain(object.APIKey)
+	// 解密失败时置空，掩码逻辑保证不泄露完整密钥。
+	plaintextAPIKey, err := cipher.Decrypt(object.APIKey)
 	if err != nil {
 		klog.Errorf("failed to decrypt ai account(%d) api key: %v", object.Id, err)
 		plaintextAPIKey = ""

@@ -57,20 +57,10 @@ func (c *Cipher) Encrypt(plaintext string) (string, error) {
 	return Encrypt([]byte(plaintext), c.key)
 }
 
-// Decrypt 解密密文为明文。输入不是合法密文时返回错误。
+// Decrypt 解密密文为明文。空字符串直接返回空；输入不是合法密文时返回错误。
 func (c *Cipher) Decrypt(encoded string) (string, error) {
-	return Decrypt(encoded, c.key)
-}
-
-// DecryptOrPlain 解密密文；当输入不是合法密文（如存量明文、解密密钥已变更）
-// 时原样返回输入值，保证新老数据兼容，调用方无需区分。
-func (c *Cipher) DecryptOrPlain(encoded string) (string, error) {
 	if encoded == "" {
 		return "", nil
 	}
-	plaintext, err := Decrypt(encoded, c.key)
-	if err != nil {
-		return encoded, nil
-	}
-	return plaintext, nil
+	return Decrypt(encoded, c.key)
 }
