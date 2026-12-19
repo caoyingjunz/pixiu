@@ -18,7 +18,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,6 +31,7 @@ import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
+	conversationhistory "github.com/caoyingjunz/pixiu/pkg/controller/aiops/history"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -341,7 +341,12 @@ func (c *controller) Run(
 		if conversation == nil {
 			return nil, apierrors.NewError(fmt.Errorf("ai conversation not found"), http.StatusNotFound)
 		}
-		history = conversationHistory(conversation.History)
+		// 会话历史从 messages 表按 conversation_id 重建，不再依赖 conversations.history blob。
+		historyMsgs, loadErr := conversationhistory.LoadRecentMessages(ctx, c.factory, req.ConversationId)
+		if loadErr != nil {
+			klog.Warningf("failed to load conversation(%d) messages for history: %v", req.ConversationId, loadErr)
+		}
+		history = conversationhistory.MessagesToChatMessages(historyMsgs)
 	}
 
 	triggerType := strings.TrimSpace(req.TriggerType)
@@ -861,49 +866,6 @@ func requestIDFromContext(ctx context.Context) string {
 		return ""
 	}
 	return requestid.Get(ginCtx)
-}
-
-func conversationHistory(history string) []llm.ChatMessage {
-	history = strings.TrimSpace(history)
-	if history == "" {
-		return nil
-	}
-	var items []map[string]interface{}
-	if err := json.Unmarshal([]byte(history), &items); err != nil {
-		klog.Warningf("failed to parse conversation history: %v", err)
-		return nil
-	}
-	messages := make([]llm.ChatMessage, 0, len(items))
-	for _, item := range items {
-		role, _ := item["role"].(string)
-		text := conversationContentText(item["content"])
-		if strings.TrimSpace(role) == "" || strings.TrimSpace(text) == "" {
-			continue
-		}
-		messages = append(messages, llm.ChatMessage{Role: llm.Role(role), Content: text})
-	}
-	return messages
-}
-
-func conversationContentText(content interface{}) string {
-	switch value := content.(type) {
-	case string:
-		return value
-	case []interface{}:
-		parts := make([]string, 0, len(value))
-		for _, part := range value {
-			obj, ok := part.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if text, _ := obj["text"].(string); strings.TrimSpace(text) != "" {
-				parts = append(parts, text)
-			}
-		}
-		return strings.Join(parts, "\n")
-	default:
-		return ""
-	}
 }
 
 func modelToType(object *model.AiopsAgent) *types.AiopsAgent {

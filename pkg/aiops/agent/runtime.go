@@ -611,8 +611,8 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 			Provider:        provider.Name,
 			ModelName:       modelName,
 			ResponseId:      responseID,
-			InputText:       truncateText(req.Input, 8000),
-			OutputText:      truncateText(text, 8000),
+			InputText:       strings.TrimSpace(req.Input),
+			OutputText:      strings.TrimSpace(text),
 			Success:         finalErr == nil,
 			Duration:        duration.Milliseconds(),
 			InputTokens:     totalUsage.InputTokens,
@@ -622,7 +622,7 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 			ReasoningTokens: totalUsage.ReasoningTokens,
 		}
 		if finalErr != nil {
-			message.ErrorMessage = truncateText(finalErr.Error(), 8000)
+			message.ErrorMessage = strings.TrimSpace(finalErr.Error())
 		}
 		msgCtx, cancelMsg := context.WithTimeout(context.Background(), 3*time.Second)
 		if _, err := r.factory.Aiops().Message().Create(msgCtx, message); err != nil {
