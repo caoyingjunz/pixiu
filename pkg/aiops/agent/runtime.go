@@ -393,6 +393,9 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 				systemPrompt = systemPrompt + "\n" + LogQueryInstruction
 			}
 		}
+		if !strings.Contains(systemPrompt, ObservabilityInstruction) {
+			systemPrompt = systemPrompt + "\n" + ObservabilityInstruction
+		}
 	}
 
 	messages := make([]llm.ChatMessage, 0, len(req.History)+3)

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package aiops
+package httputils
 
 import (
 	"encoding/json"
@@ -25,7 +25,9 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
-func wantsEventStream(c *gin.Context) bool {
+// WantsEventStream reports whether the client asked for an SSE response via
+// the Accept header or the stream query parameter.
+func WantsEventStream(c *gin.Context) bool {
 	accept := strings.ToLower(c.GetHeader("Accept"))
 	if strings.Contains(accept, "text/event-stream") {
 		return true
@@ -37,15 +39,17 @@ func wantsEventStream(c *gin.Context) bool {
 	return false
 }
 
-func writeSSEHeaders(c *gin.Context) {
+// WriteSSEHeaders writes the standard headers for a text/event-stream response.
+func WriteSSEHeaders(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 }
 
-// sseEmitter 把事件流式 write 到当前 HTTP response
-func sseEmitter(c *gin.Context) func(*types.AiopsStreamEvent) error {
+// SSEEmitter returns a function that writes AiopsStreamEvent payloads to the
+// current HTTP response as SSE data frames.
+func SSEEmitter(c *gin.Context) func(*types.AiopsStreamEvent) error {
 	return func(event *types.AiopsStreamEvent) error {
 		if event == nil {
 			return nil

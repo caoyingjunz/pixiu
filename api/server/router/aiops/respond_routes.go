@@ -47,9 +47,9 @@ func (r *router) stream(c *gin.Context) {
 		return
 	}
 
-	writeSSEHeaders(c)
+	httputils.WriteSSEHeaders(c)
 
-	emit := sseEmitter(c)
+	emit := httputils.SSEEmitter(c)
 	if _, err = r.c.Aiops().Stream(c, &req, emit); err != nil {
 		_ = emit(&types.AiopsStreamEvent{Type: "error", Stage: "failed", Message: err.Error()})
 	}
