@@ -20,8 +20,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
 type webhookPayload struct {
@@ -33,22 +31,22 @@ type webhookPayload struct {
 	Timestamp string `json:"timestamp"`
 }
 
-func sendWebhook(item *model.AlertNotification) error {
-	targetURL := strings.TrimSpace(item.Receiver)
+func sendWebhook(msg *Message) error {
+	targetURL := strings.TrimSpace(msg.Receiver)
 	if targetURL == "" {
 		return fmt.Errorf("webhook url is empty")
 	}
 
-	ext := parseWebhookNotificationExtension(item.Extension)
+	ext := parseWebhookExtension(msg.Extension)
 	payload := webhookPayload{
-		Title:     item.Title,
-		Content:   item.Content,
+		Title:     msg.Title,
+		Content:   msg.Content,
 		Channel:   "webhook",
-		EventId:   item.EventId,
-		RuleId:    item.RuleId,
+		EventId:   msg.EventID,
+		RuleId:    msg.RuleID,
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
 
-	_, _, err := postJSON(targetURL, ext.Headers, payload)
+	_, _, err := PostJSON(targetURL, ext.Headers, payload)
 	return err
 }

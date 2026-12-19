@@ -26,37 +26,29 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
-type botResponse struct {
-	ErrCode int    `json:"errcode"`
-	ErrMsg  string `json:"errmsg"`
-}
-
-func sendDingTalk(item *model.AlertNotification) error {
-	webhookURL := strings.TrimSpace(item.Receiver)
+func sendDingTalk(msg *Message) error {
+	webhookURL := strings.TrimSpace(msg.Receiver)
 	if webhookURL == "" {
 		return fmt.Errorf("dingtalk webhook_url is empty")
 	}
 
-	ext := parseDingTalkNotificationExtension(item.Extension)
+	ext := parseDingTalkExtension(msg.Extension)
 	signedURL, err := signDingTalkWebhookURL(webhookURL, ext.Secret)
 	if err != nil {
 		return err
 	}
 
-	// Use text (not markdown): DingTalk markdown collapses single "\n" into spaces,
-	// which makes multi-line notify templates appear as one line.
+	// 使用 text（非 markdown）：钉钉 markdown 会把单个 \n 折叠为空格，多行模板会挤成一行。
 	payload := map[string]interface{}{
 		"msgtype": "text",
 		"text": map[string]string{
-			"content": buildDingTalkText(item),
+			"content": normalizeNewlines(msg.Content),
 		},
 	}
 
-	body, _, err := postJSON(signedURL, nil, payload)
+	body, _, err := PostJSON(signedURL, nil, payload)
 	if err != nil {
 		return err
 	}
@@ -71,16 +63,17 @@ func sendDingTalk(item *model.AlertNotification) error {
 	return nil
 }
 
-func buildDingTalkText(item *model.AlertNotification) string {
-	return normalizeNotifyNewlines(item.Content)
-}
-
-// normalizeNotifyNewlines normalizes CRLF and expands literal "\n" sequences from templates.
-func normalizeNotifyNewlines(content string) string {
+// normalizeNewlines 归一化 CRLF 与模板中的字面量 \n。
+func normalizeNewlines(content string) string {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	content = strings.ReplaceAll(content, "\r", "\n")
 	content = strings.ReplaceAll(content, `\n`, "\n")
 	return content
+}
+
+// SignDingTalkWebhookURL 为钉钉 webhook 附加加签参数（secret 为空时原样返回）。
+func SignDingTalkWebhookURL(webhookURL, secret string) (string, error) {
+	return signDingTalkWebhookURL(webhookURL, secret)
 }
 
 func signDingTalkWebhookURL(webhookURL, secret string) (string, error) {

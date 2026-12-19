@@ -25,22 +25,24 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
-func sendFeishu(item *model.AlertNotification) error {
-	webhookURL := strings.TrimSpace(item.Receiver)
+type feishuResponse struct {
+	Code int    `json:"code"`
+	Msg  string `json:"msg"`
+}
+
+func sendFeishu(msg *Message) error {
+	webhookURL := strings.TrimSpace(msg.Receiver)
 	if webhookURL == "" {
 		return fmt.Errorf("feishu webhook_url is empty")
 	}
 
-	ext := parseFeishuNotificationExtension(item.Extension)
-
+	ext := parseFeishuExtension(msg.Extension)
 	payload := map[string]interface{}{
 		"msg_type": "text",
 		"content": map[string]string{
-			"text": normalizeNotifyNewlines(item.Content),
+			"text": normalizeNewlines(msg.Content),
 		},
 	}
 
@@ -54,7 +56,7 @@ func sendFeishu(item *model.AlertNotification) error {
 		payload["sign"] = sign
 	}
 
-	body, _, err := postJSON(webhookURL, nil, payload)
+	body, _, err := PostJSON(webhookURL, nil, payload)
 	if err != nil {
 		return err
 	}

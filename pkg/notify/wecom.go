@@ -20,12 +20,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
-func sendWeCom(item *model.AlertNotification) error {
-	webhookURL := strings.TrimSpace(item.Receiver)
+type botResponse struct {
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+}
+
+func sendWeCom(msg *Message) error {
+	webhookURL := strings.TrimSpace(msg.Receiver)
 	if webhookURL == "" {
 		return fmt.Errorf("wecom webhook_url is empty")
 	}
@@ -33,11 +36,11 @@ func sendWeCom(item *model.AlertNotification) error {
 	payload := map[string]interface{}{
 		"msgtype": "text",
 		"text": map[string]string{
-			"content": normalizeNotifyNewlines(item.Content),
+			"content": normalizeNewlines(msg.Content),
 		},
 	}
 
-	body, _, err := postJSON(webhookURL, nil, payload)
+	body, _, err := PostJSON(webhookURL, nil, payload)
 	if err != nil {
 		return err
 	}

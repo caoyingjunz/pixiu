@@ -26,11 +26,12 @@ import (
 	"time"
 )
 
-const notifyHTTPTimeout = 10 * time.Second
+const httpTimeout = 10 * time.Second
 
-var notifyHTTPClient = &http.Client{Timeout: notifyHTTPTimeout}
+var httpClient = &http.Client{Timeout: httpTimeout}
 
-func postJSON(url string, headers map[string]string, payload interface{}) ([]byte, int, error) {
+// PostJSON 以 JSON 方式请求 webhook，返回响应体与状态码。
+func PostJSON(url string, headers map[string]string, payload interface{}) ([]byte, int, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, 0, err
@@ -48,7 +49,7 @@ func postJSON(url string, headers map[string]string, payload interface{}) ([]byt
 		req.Header.Set(key, value)
 	}
 
-	resp, err := notifyHTTPClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
