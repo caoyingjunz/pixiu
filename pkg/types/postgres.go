@@ -87,10 +87,11 @@ type PostgresTablePage struct {
 	CountsOmitted bool            `json:"countsOmitted,omitempty"`
 }
 type PostgresQueryRequest struct {
-	Database string `json:"database"` // 目标库；PG 不能在同一连接内切换数据库，需按库另开连接
-	Schema   string `json:"schema"`
-	SQL      string `json:"sql" binding:"required"`
-	Limit    int64  `json:"limit,omitempty"`
+	Database       string `json:"database"` // 目标库；PG 不能在同一连接内切换数据库，需按库另开连接
+	Schema         string `json:"schema"`
+	SQL            string `json:"sql" binding:"required"`
+	Limit          int64  `json:"limit,omitempty"`
+	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"` // 查询超时（秒）；不传默认 60，0 表示不限制，最大 900
 }
 
 type PostgresSetParameterRequest struct {
@@ -127,10 +128,11 @@ type PostgresSession struct {
 
 // PostgresBatchRequest SQL 控制台批量执行请求
 type PostgresBatchRequest struct {
-	Database string `json:"database"`
-	Schema   string `json:"schema"`
-	SQL      string `json:"sql" binding:"required"`
-	Limit    int64  `json:"limit,omitempty"`
+	Database       string `json:"database"`
+	Schema         string `json:"schema"`
+	SQL            string `json:"sql" binding:"required"`
+	Limit          int64  `json:"limit,omitempty"`
+	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"` // 批量执行超时（秒）；不传默认 60，0 表示不限制，最大 900
 }
 
 // PostgresBatchItem 单条语句的执行结果
@@ -147,15 +149,6 @@ type PostgresBatchResult struct {
 	Items     []PostgresBatchItem `json:"items"`
 	StoppedAt int                 `json:"stoppedAt"`
 	Total     int                 `json:"total"`
-}
-
-// PostgresImportMaxBytes matches the default Nginx client_max_body_size of 100m.
-const PostgresImportMaxBytes = 100 << 20
-
-type PostgresImportResult struct {
-	PostgresBatchResult
-	Executed     int `json:"executed"`
-	ItemsOmitted int `json:"itemsOmitted"`
 }
 
 // ── 表详情 ────────────────────────────────────────────────────

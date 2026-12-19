@@ -36,30 +36,26 @@ import (
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
 	accountctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/account"
+	agentctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
-const assistantAgentName = "assistant"
-
-// Stream keeps the legacy /pixiu/aiops/respond/stream contract while running
-// the request through the shared agent runtime with the builtin assistant
-// agent. Conversation history is parsed into protocol-neutral messages and
+// Stream handles POST /pixiu/aiops/chat/stream by running the request through
+// the shared agent runtime with the builtin assistant agent. Conversation history is parsed into protocol-neutral messages and
 // persisted back after a successful turn.
 func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest, emit func(*types.AiopsStreamEvent) error) (*types.AiopsRespondResponse, error) {
 	startTime := time.Now()
-	if emit == nil {
-		emit = func(*types.AiopsStreamEvent) error { return nil }
+
+	user, err := httputils.GetUserFromContext(ctx)
+	if err != nil || user == nil {
+		return nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
 	}
 
 	account, provider, err := c.getAccountProvider(ctx, req.AccountId)
 	if err != nil {
 		return nil, err
-	}
-	user, err := httputils.GetUserFromContext(ctx)
-	if err != nil || user == nil {
-		return nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
 	}
 	conversation, err := c.getConversation(ctx, req.ConversationId)
 	if err != nil {
@@ -74,7 +70,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	if conversationID == 0 && conversation != nil {
 		conversationID = conversation.Id
 	}
-	agentObj := c.assistantAgent(ctx)
+	agentObj := c.resolveAssistantAgent(ctx)
 
 	result, runErr := c.agentRuntime.Run(ctx, &agentruntime.RunRequest{
 		Agent:             agentObj,
@@ -175,8 +171,8 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	return resp, nil
 }
 
-func (c *controller) assistantAgent(ctx context.Context) *model.AiopsAgent {
-	agents, err := c.factory.Aiops().Agent().List(ctx, db.WithName(assistantAgentName))
+func (c *controller) resolveAssistantAgent(ctx context.Context) *model.AiopsAgent {
+	agents, err := c.factory.Aiops().Agent().List(ctx, db.WithName(agentctrl.BuiltinAgentAssistant))
 	if err == nil {
 		for i := range agents {
 			if agents[i].Builtin || agents[i].Scenario == model.AgentScenarioAssistant {
@@ -187,7 +183,7 @@ func (c *controller) assistantAgent(ctx context.Context) *model.AiopsAgent {
 		klog.Warningf("failed to load builtin assistant agent, using in-memory defaults: %v", err)
 	}
 	return &model.AiopsAgent{
-		Name:           assistantAgentName,
+		Name:           agentctrl.BuiltinAgentAssistant,
 		Scenario:       model.AgentScenarioAssistant,
 		SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioAssistant),
 		MaxIterations:  15,
@@ -276,11 +272,8 @@ func (c *controller) getAccountProvider(ctx context.Context, accountId int64) (*
 	if account.UserId != userId {
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
 	}
-	provider, err := c.factory.Aiops().Provider().Get(ctx, account.ProviderId)
-	if err != nil {
-		klog.Errorf("failed to get ai provider(%d): %v", account.ProviderId, err)
-		return nil, nil, apierrors.ErrServerInternal
-	}
+	// Account Get already preloads the Provider association.
+	provider := account.Provider
 	if provider == nil {
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai provider not found"), http.StatusNotFound)
 	}

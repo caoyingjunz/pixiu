@@ -34,6 +34,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/mcpserver"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/provider"
 	rcactrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/rca"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/scenario"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
@@ -54,23 +55,25 @@ type Interface interface {
 	Approval() approval.Interface
 	Diagnostic() diagnosticctrl.Interface
 	Rca() rcactrl.Interface
+	AlertAnalyzer() *scenario.AlertAnalyzer
 }
 
 type controller struct {
-	cc           config.Config
-	factory      db.ShareDaoFactory
-	client       *http.Client
-	provider     provider.Interface
-	account      account.Interface
-	conversation conversation.Interface
-	mcpRegistry  *mcppkg.Registry
-	mcpServer    *mcppkg.Server
-	mcpServers   mcpserver.Interface
-	agentRuntime *agentruntime.Runtime
-	agent        agentctrl.Interface
-	approval     approval.Interface
-	diagnostic   diagnosticctrl.Interface
-	rca          rcactrl.Interface
+	cc            config.Config
+	factory       db.ShareDaoFactory
+	client        *http.Client
+	provider      provider.Interface
+	account       account.Interface
+	conversation  conversation.Interface
+	mcpRegistry   *mcppkg.Registry
+	mcpServer     *mcppkg.Server
+	mcpServers    mcpserver.Interface
+	agentRuntime  *agentruntime.Runtime
+	agent         agentctrl.Interface
+	approval      approval.Interface
+	diagnostic    diagnosticctrl.Interface
+	rca           rcactrl.Interface
+	alertAnalyzer *scenario.AlertAnalyzer
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
@@ -87,25 +90,27 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 	rt := agentruntime.NewRuntime(f, registry)
 	rt.SetGuardEnabled(cfg.IsAiopsGuardEnabled())
 	agentCtrl := agentctrl.New(cfg, f, rt)
+	alertAnalyzer := scenario.NewAlertAnalyzer(agentCtrl, f)
 	seedCtx := db.WithDBContext(context.Background())
 	if err := agentCtrl.EnsureBuiltin(seedCtx); err != nil {
 		klog.Errorf("failed to seed builtin aiops agents: %v", err)
 	}
 	return &controller{
-		cc:           cfg,
-		factory:      f,
-		client:       &http.Client{Timeout: 60 * time.Second},
-		provider:     provider.New(cfg, f),
-		account:      account.New(cfg, f),
-		conversation: conversation.New(cfg, f),
-		mcpRegistry:  registry,
-		mcpServer:    mcpSrv,
-		mcpServers:   mcpServers,
-		agentRuntime: rt,
-		agent:        agentCtrl,
-		approval:     approval.New(cfg, f),
-		diagnostic:   diagnosticctrl.New(cfg, f),
-		rca:          rcactrl.New(cfg, f, agentCtrl),
+		cc:            cfg,
+		factory:       f,
+		client:        &http.Client{Timeout: 60 * time.Second},
+		provider:      provider.New(cfg, f),
+		account:       account.New(cfg, f),
+		conversation:  conversation.New(cfg, f),
+		mcpRegistry:   registry,
+		mcpServer:     mcpSrv,
+		mcpServers:    mcpServers,
+		agentRuntime:  rt,
+		agent:         agentCtrl,
+		approval:      approval.New(cfg, f),
+		diagnostic:    diagnosticctrl.New(cfg, f),
+		rca:           rcactrl.New(cfg, f, agentCtrl),
+		alertAnalyzer: alertAnalyzer,
 	}
 }
 
@@ -143,4 +148,8 @@ func (c *controller) Diagnostic() diagnosticctrl.Interface {
 
 func (c *controller) Rca() rcactrl.Interface {
 	return c.rca
+}
+
+func (c *controller) AlertAnalyzer() *scenario.AlertAnalyzer {
+	return c.alertAnalyzer
 }

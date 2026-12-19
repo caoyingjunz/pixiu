@@ -17,13 +17,18 @@ limitations under the License.
 package alert
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/scenario"
+	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
@@ -228,6 +233,49 @@ func (r *router) updateEventStatus(c *gin.Context) {
 		return
 	}
 	httputils.SetSuccess(c, resp)
+}
+
+func (r *router) analyzeEvent(c *gin.Context) {
+	var meta eventMeta
+	if err := httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
+		resp := httputils.NewResponse()
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err := controllerutil.CheckAdmin(c); err != nil {
+		resp := httputils.NewResponse()
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+
+	if httputils.WantsEventStream(c) {
+		httputils.WriteSSEHeaders(c)
+		emit := httputils.SSEEmitter(c)
+		if _, err := r.c.Aiops().AlertAnalyzer().AnalyzeEventManual(c, meta.EventId, emit); err != nil {
+			_ = emit(&types.AiopsStreamEvent{Type: "error", Stage: "failed", Message: err.Error()})
+		}
+		return
+	}
+
+	resp := httputils.NewResponse()
+	result, err := r.c.Aiops().AlertAnalyzer().AnalyzeEventManual(c, meta.EventId, nil)
+	if err != nil {
+		httputils.SetFailed(c, resp, alertAnalyzeError(err))
+		return
+	}
+	resp.Result = &types.AnalyzeAlertEventResponse{AnalysisResult: strings.TrimSpace(result.Text)}
+	httputils.SetSuccess(c, resp)
+}
+
+func alertAnalyzeError(err error) error {
+	switch {
+	case errors.Is(err, scenario.ErrAlertEventNotFound):
+		return apierrors.NewError(err, http.StatusNotFound)
+	case errors.Is(err, scenario.ErrAlertAnalysisInProgress):
+		return apierrors.NewError(err, http.StatusConflict)
+	default:
+		return err
+	}
 }
 
 func (r *router) createChannel(c *gin.Context) {

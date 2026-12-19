@@ -356,8 +356,8 @@ func buildRcaInput(
 		if alertEvent.Annotations != "" {
 			fmt.Fprintf(&b, "- 注解: %s\n", alertEvent.Annotations)
 		}
-		if strings.TrimSpace(alertEvent.AiSummary) != "" {
-			fmt.Fprintf(&b, "- 告警摘要: %s\n", truncateRunes(strings.TrimSpace(alertEvent.AiSummary), 1500))
+		if strings.TrimSpace(alertEvent.AnalysisResult) != "" {
+			fmt.Fprintf(&b, "- 告警摘要: %s\n", truncateRunes(strings.TrimSpace(alertEvent.AnalysisResult), 1500))
 		}
 	}
 	if sourceRun != nil {

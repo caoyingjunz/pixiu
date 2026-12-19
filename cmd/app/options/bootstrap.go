@@ -275,6 +275,8 @@ var defaultRoleAPIs = []roleAPIEndpoint{
 	{method: "GET", path: "/pixiu/alerts/notifications"},
 	{method: "GET", path: "/pixiu/alerts/silences"},
 	{method: "GET", path: "/pixiu/alerts/silences/:silenceId"},
+	{method: "GET", path: "/pixiu/alerts/inhibitions"},
+	{method: "GET", path: "/pixiu/alerts/inhibitions/:inhibitionId"},
 	{method: "GET", path: "/pixiu/kubeproxy/clusters/:cluster/namespaces/:namespace/pods/:pod/log"},
 	{method: "GET", path: "/pixiu/kubeproxy/clusters/:cluster/namespaces/:namespace/name/:name/kind/:kind/events"},
 	{method: "GET", path: "/pixiu/kubeproxy/clusters/:cluster/namespaces/:namespace/pods/:pod/files"},

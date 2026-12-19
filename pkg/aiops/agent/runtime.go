@@ -363,8 +363,39 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 	systemPrompt := strings.TrimSpace(agentObj.SystemPrompt)
 	if systemPrompt == "" {
 		systemPrompt = DefaultSystemPrompt(agentObj.Scenario)
-	} else if !strings.Contains(systemPrompt, UntrustedDataInstruction) {
-		systemPrompt = systemPrompt + "\n" + UntrustedDataInstruction
+	} else {
+		if !strings.Contains(systemPrompt, UntrustedDataInstruction) {
+			systemPrompt = systemPrompt + "\n" + UntrustedDataInstruction
+		}
+		if !strings.Contains(systemPrompt, InternalDetailInstruction) {
+			systemPrompt = systemPrompt + "\n" + InternalDetailInstruction
+		}
+		if agentObj.Scenario == model.AgentScenarioAssistant {
+			if !strings.Contains(systemPrompt, MultiClusterInstruction) {
+				systemPrompt = systemPrompt + "\n" + MultiClusterInstruction
+			}
+			if !strings.Contains(systemPrompt, SectionHeadingInstruction) {
+				systemPrompt = systemPrompt + "\n" + SectionHeadingInstruction
+			}
+			if !strings.Contains(systemPrompt, MetricsChartInstruction) {
+				systemPrompt = systemPrompt + "\n" + MetricsChartInstruction
+			}
+			if !strings.Contains(systemPrompt, DataUncertaintyInstruction) {
+				systemPrompt = systemPrompt + "\n" + DataUncertaintyInstruction
+			}
+			if !strings.Contains(systemPrompt, FormattedCodeInstruction) {
+				systemPrompt = systemPrompt + "\n" + FormattedCodeInstruction
+			}
+			if !strings.Contains(systemPrompt, AnswerModeInstruction) {
+				systemPrompt = systemPrompt + "\n" + AnswerModeInstruction
+			}
+			if !strings.Contains(systemPrompt, LogQueryInstruction) {
+				systemPrompt = systemPrompt + "\n" + LogQueryInstruction
+			}
+		}
+		if !strings.Contains(systemPrompt, ObservabilityInstruction) {
+			systemPrompt = systemPrompt + "\n" + ObservabilityInstruction
+		}
 	}
 
 	messages := make([]llm.ChatMessage, 0, len(req.History)+3)
