@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -36,8 +37,9 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 		return nil, fmt.Errorf("kubernetes client is nil")
 	}
 	snapshot := &Snapshot{
-		Namespace:      namespace,
-		MissingSecrets: make(map[string]bool),
+		Namespace:       namespace,
+		MissingSecrets:  make(map[string]bool),
+		IngressTLSCerts: make(map[string][]byte),
 	}
 
 	listOptions := metav1.ListOptions{}
@@ -53,6 +55,20 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 		return nil, fmt.Errorf("list deployments: %w", err)
 	}
 	snapshot.Deployments = deployments.Items
+
+	statefulSets, err := k8s.AppsV1().StatefulSets(namespace).List(ctx, listOptions)
+	if err != nil {
+		klog.V(2).Infof("diagnostic collector skipped statefulset list: %v", err)
+	} else {
+		snapshot.StatefulSets = statefulSets.Items
+	}
+
+	daemonSets, err := k8s.AppsV1().DaemonSets(namespace).List(ctx, listOptions)
+	if err != nil {
+		klog.V(2).Infof("diagnostic collector skipped daemonset list: %v", err)
+	} else {
+		snapshot.DaemonSets = daemonSets.Items
+	}
 
 	nodes, err := k8s.CoreV1().Nodes().List(ctx, listOptions)
 	if err != nil {
@@ -105,7 +121,8 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 		snapshot.PDBs = pdbs.Items
 	}
 
-	// Confirm which ingress TLS secrets are actually missing.
+	// Confirm which ingress TLS secrets are actually missing, and retain the
+	// certificate bytes of those present so expiry can be checked offline.
 	for i := range ingresses.Items {
 		ing := &ingresses.Items[i]
 		for _, tls := range ing.Spec.TLS {
@@ -116,9 +133,20 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 			if _, seen := snapshot.MissingSecrets[key]; seen {
 				continue
 			}
-			_, getErr := k8s.CoreV1().Secrets(ing.Namespace).Get(ctx, tls.SecretName, metav1.GetOptions{})
-			if getErr != nil && apierrors.IsNotFound(getErr) {
-				snapshot.MissingSecrets[key] = true
+			if _, seen := snapshot.IngressTLSCerts[key]; seen {
+				continue
+			}
+			secret, getErr := k8s.CoreV1().Secrets(ing.Namespace).Get(ctx, tls.SecretName, metav1.GetOptions{})
+			if getErr != nil {
+				if apierrors.IsNotFound(getErr) {
+					snapshot.MissingSecrets[key] = true
+				} else {
+					klog.V(2).Infof("diagnostic collector failed to read tls secret %s: %v", key, getErr)
+				}
+				continue
+			}
+			if crt, ok := secret.Data[corev1.TLSCertKey]; ok {
+				snapshot.IngressTLSCerts[key] = crt
 			}
 		}
 	}

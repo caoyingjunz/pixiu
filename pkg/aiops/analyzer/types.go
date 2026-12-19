@@ -52,20 +52,27 @@ type Issue struct {
 type Snapshot struct {
 	Namespace string
 
-	Pods        []corev1.Pod
-	Deployments []appsv1.Deployment
-	Nodes       []corev1.Node
-	PVCs        []corev1.PersistentVolumeClaim
-	Services    []corev1.Service
-	Endpoints   []corev1.Endpoints
-	Ingresses   []networkingv1.Ingress
-	HPAs        []autoscalingv2.HorizontalPodAutoscaler
-	PDBs        []policyv1.PodDisruptionBudget
-	Events      []corev1.Event
+	Pods         []corev1.Pod
+	Deployments  []appsv1.Deployment
+	StatefulSets []appsv1.StatefulSet
+	DaemonSets   []appsv1.DaemonSet
+	Nodes        []corev1.Node
+	PVCs         []corev1.PersistentVolumeClaim
+	Services     []corev1.Service
+	Endpoints    []corev1.Endpoints
+	Ingresses    []networkingv1.Ingress
+	HPAs         []autoscalingv2.HorizontalPodAutoscaler
+	PDBs         []policyv1.PodDisruptionBudget
+	Events       []corev1.Event
 
 	// MissingSecrets records ingress TLS secrets confirmed absent by the
 	// collector, keyed by "<namespace>/<name>".
 	MissingSecrets map[string]bool
+
+	// IngressTLSCerts holds the PEM bytes of tls.crt from ingress TLS secrets
+	// that do exist, keyed by "<namespace>/<secretName>". It enables
+	// certificate-expiry checks without requiring host access.
+	IngressTLSCerts map[string][]byte
 }
 
 // Analyzer inspects a snapshot and returns findings.
@@ -153,10 +160,15 @@ func sortIssues(issues []Issue) {
 var defaultRegistry = NewRegistry(
 	PodAnalyzer{},
 	DeploymentAnalyzer{},
+	StatefulSetAnalyzer{},
+	DaemonSetAnalyzer{},
 	NodeAnalyzer{},
+	NodeVersionAnalyzer{},
 	PVCAnalyzer{},
 	ServiceAnalyzer{},
 	IngressAnalyzer{},
+	IngressCertAnalyzer{},
+	CoreDNSAnalyzer{},
 	HPAAnalyzer{},
 	PDBAnalyzer{},
 )

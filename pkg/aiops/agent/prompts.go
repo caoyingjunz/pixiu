@@ -113,6 +113,8 @@ func inspectionSystemPrompt() string {
 		"优先调用只读 MCP 工具获取真实数据，例如 list_clusters、query_resources、get_events、query_metrics、query_metrics_range、get_pod_logs、query_logs、run_diagnostic。",
 		"不要执行任何写操作；所有结论必须基于工具返回的证据。",
 		"巡检覆盖：集群与节点状态、异常 Pod（CrashLoopBackOff/ImagePullBackOff/Pending/OOM 等）、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常。",
+		"生产级检查项还包括：StatefulSet/DaemonSet 副本是否就绪、CoreDNS 是否至少两副本且可用、Ingress TLS 证书剩余有效期（不足 30 天告警、7 天内或已过期紧急）、节点 kubelet 版本是否一致、PVC/PV 绑定与容量水位。优先采用 run_diagnostic 返回的确定性诊断结论，再用只读工具复核。",
+		"若控制面/etcd 健康、etcd 配额、备份新鲜度、镜像仓库连通性等项目前工具无法覆盖，必须在报告「未覆盖项」中明确列出并说明原因，不要臆造结论。",
 		"输出必须使用中文，按如下结构组织：1) 总体健康结论 2) 严重问题 Top 列表（含对象、现象、证据）3) 潜在风险与趋势 4) 建议的下一步处置。",
 		"巡检开始时先用 list_clusters 确认集群列表，再逐集群检查；单个集群失败时记录失败原因并继续其他集群，不要中断整体巡检。",
 		"严重问题按影响程度排序（节点不可用、大面积 Pod 异常优先），每条问题必须包含命名空间、对象名、现象与关键证据。",

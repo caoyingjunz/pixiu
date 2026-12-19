@@ -137,6 +137,56 @@ func GoldenCases() []GoldenCase {
 			},
 		},
 		{
+			Name: "statefulset-daemonset",
+			Snapshot: Snapshot{
+				StatefulSets: []appsv1.StatefulSet{
+					{
+						ObjectMeta: objectMeta("default", "db-0"),
+						Spec:       appsv1.StatefulSetSpec{Replicas: int32Ptr(3)},
+						Status:     appsv1.StatefulSetStatus{ReadyReplicas: 1, CurrentReplicas: 3},
+					},
+				},
+				DaemonSets: []appsv1.DaemonSet{
+					{
+						ObjectMeta: objectMeta("kube-system", "fluentd"),
+						Status:     appsv1.DaemonSetStatus{DesiredNumberScheduled: 5, NumberReady: 3},
+					},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "StatefulSet", Namespace: "default", Name: "db-0", Reason: "StatefulSetReplicasNotReady", Severity: SeverityWarning},
+				{Kind: "DaemonSet", Namespace: "kube-system", Name: "fluentd", Reason: "DaemonSetReplicasNotReady", Severity: SeverityWarning},
+			},
+		},
+		{
+			Name: "node-version-skew",
+			Snapshot: Snapshot{
+				Nodes: []corev1.Node{
+					{ObjectMeta: objectMeta("", "node-1"), Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.35.1"}}},
+					{ObjectMeta: objectMeta("", "node-2"), Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.35.1"}}},
+					{ObjectMeta: objectMeta("", "node-3"), Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.33.4"}}},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "Node", Name: "node-3", Reason: "KubeletVersionSkew", Severity: SeverityWarning},
+			},
+		},
+		{
+			Name: "coredns-single-replica",
+			Snapshot: Snapshot{
+				Deployments: []appsv1.Deployment{
+					{
+						ObjectMeta: objectMeta("kube-system", "coredns"),
+						Spec:       appsv1.DeploymentSpec{Replicas: int32Ptr(1)},
+						Status:     appsv1.DeploymentStatus{AvailableReplicas: 1},
+					},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "Deployment", Namespace: "kube-system", Name: "coredns", Reason: "CoreDNSSingleReplica", Severity: SeverityWarning},
+			},
+		},
+		{
 			Name: "ingress-pvc",
 			Snapshot: Snapshot{
 				Services: []corev1.Service{
