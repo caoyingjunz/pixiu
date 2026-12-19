@@ -143,9 +143,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 1. 前端 `respondAiopsStream` 以 `fetch` POST `/pixiu/aiops/chat/stream`（携带 `conversation_id`、`account_id`、`input`，SSE 流）。
 2. `respond.Stream` 校验账号归属（`account.UserId == 当前用户`，root 不绕过，否则 404）与 provider 存在；若指定会话则校验会话归属（root 可绕过）。
 3. 取 `assistant` 智能体：优先库中 `Builtin || Scenario == assistant` 的记录，加载失败回退内存默认值（15 轮 / 300 秒 / `write_always` / `conversation`）。
-4. 调用 `Runtime.Run`，`TriggerType=manual`，带会话历史（由 `conversations.history` 解析）、`SkipMessageRecord=true`。
+4. 调用 `Runtime.Run`，`TriggerType=manual`，带会话历史（由 `messages` 表按 `conversation_id` 重建）、`SkipMessageRecord=true`。
 5. Runtime 执行计划步 → LLM 流式生成（`delta` 事件）→ 需要时调用 MCP 工具（`tool_start` / `tool_result`，写工具经审批门）→ 反思步 → 最终 `agent_end`。
-6. Runtime 成功后 `persistConversation`：新会话按规则标题创建并置当前会话；老会话追加 `history` 并更新 `previous_response_id` / provider / model（乐观锁）。新会话还会把 `conversation_id` 回填到 `aiops_agent_runs` 与 `executions`。
+6. Runtime 成功后 `persistConversation`：新会话按规则标题创建并置当前会话；老会话更新 `previous_response_id` / provider / model（历史已由 messages 承载，不再写 history blob）。新会话还会把 `conversation_id` 回填到 `aiops_agent_runs` 与 `executions`。
 7. 新会话异步触发 `maybeGenerateConversationTitle`（独立 20 秒上下文，15 秒请求超时，`max_tokens=64`，最多 20 汉字；失败保留规则标题）。
 8. `recordAssistantMessage` 写入 `messages`；发送 `complete` 事件结束流。
 9. 失败分支：Record 失败消息后返回错误；配额超限映射为 HTTP 429，其余为普通运行错误；路由层发送 `{type:"error",stage:"failed",message}`。
@@ -237,9 +237,10 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 3.5 会话（Conversation）
 
-- 代码：`pkg/controller/aiops/conversation/conversation.go`、`pkg/controller/aiops/respond.go`；表 `conversations`；类型 `types.Conversation`。
-- 字段：`user_id`、`provider_id`、`provider`（名称快照）、`model`、`title`、`previous_response_id`、`history`（longtext JSON）、`is_current`。
-- 会话历史 JSON 项格式（`appendConversationHistory` / `conversationHistoryMessages`）：
+- 代码：`pkg/controller/aiops/conversation/conversation.go`、`pkg/controller/aiops/respond.go`；表 `conversations` / `messages`；历史重建公共包 `pkg/controller/aiops/history`；类型 `types.Conversation`。
+- 字段（`conversations`）：`user_id`、`provider_id`、`provider`（名称快照）、`model`、`title`、`previous_response_id`、`is_current`（**已移除 `history` longtext 字段**）。
+- 会话历史的唯一权威来源是 `messages` 表：一轮对话一条记录（`input_text` / `output_text` / `conversation_id` / `success`）。`respond.Stream` 与 `Agent.Run` 在执行前通过 `history.LoadRecentMessages` 按 `conversation_id` 取该会话的全部消息，再由 `history.MessagesToChatMessages` 转为协议无关的 LLM 上下文消息；`success=false` 的轮次整轮跳过。不设轮数 / 字符数上限（由调用方与模型上下文窗口自行约束）。
+- 前端会话详情的 `history` 字段不再落库存储，而是在 `Get` / `GetCurrent` 时由 `history.MessagesToHistoryJSON` 从 messages 实时组装，格式与旧 blob 兼容，前端解析逻辑不变：
 
 ```json
 [
@@ -248,7 +249,10 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 ]
 ```
 
-  读取兼容 `content` 为字符串或数组（取各项 `text` 以换行拼接）；仅保留 `role` 与 `content` 均非空的项。
+  转换时剥离"连续对话场景"包装提示词，避免噪声反复进入上下文；列表接口不组装 `history`（避免 N+1 查询）。历史文本仅在落库时按 rune 截断到 4000/条（`truncateAuditText`），重建时不再施加额外上限。
+- 历史清理：不设应用内定时清理任务；`messages` / `conversations` 表的数据保留由数据库层面（如分区、归档）按需处理。
+- 并发写：历史从 messages 追加（INSERT），`persistConversation` 只更新会话元数据，不再写 history blob，消除了原先同会话并发追加历史的乐观锁冲突根源。
+- `previous_response_id` 与 history 边界：上下文只来自 `messages`（`MessagesToChatMessages` 不读取 `previous_response_id`）；`previous_response_id` 仅作为 OpenAI responses 协议的续写线索落库，不作为上下文来源。
 - 标题：
   - 规则兜底 `buildConversationTitle`：剥离「这是一个连续对话场景…用户问题: 」包装、去除代码块、压缩空白、取首句、去尾部标点、按 rune 截断到 30 并追加 `…`；空标题为 `"新对话"`。
   - 新会话首轮回复完成后异步用模型生成标题（system prompt 要求「不超过20个汉字；只输出标题本身…」），结果归一化：取首个非空行、去引号/书名号/标点、压缩空白、截断 20 个 rune；失败保留规则标题。
@@ -263,7 +267,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 - 表 `messages`：`user_id` / `user_name` / `request_id` / `trace_id` / `agent_id` / `provider_id` / `conversation_id` / `provider` / `model` / `response_id` / `input_text` / `output_text` / `success` / `error_message` / `duration` / `input_tokens` / `output_tokens` / `total_tokens` / `cached_tokens` / `reasoning_tokens`。
   - 写入时机：`respond.Stream` 通过 Runtime 执行时传 `SkipMessageRecord=true`，由控制器在成功/失败两条路径统一 `recordAssistantMessage` 写一条；`Agent.Run` 等其它入口在 Runtime 内部写一条（`SkipMessageRecord=false`）。
-  - 写入细节：3 秒后台上下文；`input_text` / `output_text` / `error_message` 按字节截断 8000（`truncateAuditText`）；usage 先 `Normalize()` 再落库。
+  - 写入细节：3 秒后台上下文；`input_text` / `output_text` / `error_message` 按 rune 截断 4000（`truncateAuditText`，避免切断中文）；usage 先 `Normalize()` 再落库。
+  - 历史来源：messages 表是会话上下文的唯一权威来源，历史重建见 3.5 节与 `pkg/controller/aiops/history`。
 - 表 `executions`：`user_id` / `user_name` / `request_id` / `trace_id` / `agent_id` / `provider_id` / `conversation_id` / `provider` / `model` / `tool_name` / `call_id` / `arguments` / `output` / `success` / `error_message` / `duration`。
   - 写入时机：Runtime 每次工具调用（无论成功、失败、未审批、未知工具）写一条；`arguments` / `output` 截断 8000（失败时 `output` 记录原始错误信息）。
   - 会话执行记录查询：`GET /pixiu/aiops/conversations/:conversationId/executions`（分页、修改时间倒序；新会话在 `respond` 中经 `Execution.BindConversation` 回填 `conversation_id`）。
@@ -680,7 +685,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | --- | --- | --- |
 | `aiops_providers` | `pkg/db/model/aiops.go` | `name`（唯一 `uk_aiops_providers_name`）、`base_url`、`protocol`、`description`、`max_tokens`（默认 4096）、`builtin` |
 | `aiops_accounts` | `pkg/db/model/aiops.go` | `user_id`、`provider_id`、`name`（唯一 `uk_aiops_accounts_user_provider_name`）、`api_key`（text，明文，`json:"-"`）、`model`（`ModelName`）；关联 Provider |
-| `conversations` | `pkg/db/model/aiops.go` | `user_id`、`provider_id`、`provider`、`model`、`title`、`previous_response_id`、`history`（longtext）、`is_current` |
+| `conversations` | `pkg/db/model/aiops.go` | `user_id`、`provider_id`、`provider`、`model`、`title`、`previous_response_id`、`is_current`（历史已迁至 messages 表） |
 | `messages` | `pkg/db/model/aiops.go` | `user_id`、`user_name`、`request_id`、`trace_id`、`agent_id`、`provider_id`、`conversation_id`、`provider`、`model`、`response_id`、`input_text`、`output_text`、`success`、`error_message`、`duration`、`input_tokens`、`output_tokens`、`total_tokens`、`cached_tokens`、`reasoning_tokens` |
 | `executions` | `pkg/db/model/aiops.go` | `user_id`、`user_name`、`request_id`、`trace_id`、`agent_id`、`provider_id`、`conversation_id`、`provider`、`model`、`tool_name`、`call_id`、`arguments`、`output`、`success`、`error_message`、`duration` |
 | `aiops_agents` | `pkg/db/model/aiops_agent.go` | `name`（唯一 `uk_aiops_agents_name`）、`description`、`version`（默认 1）、`scenario`（默认 custom）、`provider_id`、`account_id`、`system_prompt`、`tools_whitelist`、`mcp_servers`、`triggers`、`max_iterations`（默认 15）、`token_budget`、`timeout`（默认 300）、`approval_policy`（默认 write_always）、`memory_scope`（默认 conversation）、`builtin`、`enabled`（默认 true）、`user_id` |
