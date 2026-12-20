@@ -25,12 +25,12 @@ v2 设计稿（2026-12-15，基线 `master@65c7df68`）描述的是目标方案�
 | MCP 总线 | 自研 `Registry` 统一管理内置工具与外部 MCP 工具；内置 9 个只读工具；对外 MCP Server 支持 StreamableHTTP 与 SSE（仅 tools 能力）；对外部 MCP Server 支持 `sse` / `streamable_http` 客户端接入 |
 | Agent Runtime | `pkg/aiops/agent/runtime.go` 实现 ReAct 循环：计划步、LLM 步、工具步、反思步、审批步，支持 SSE 事件、护栏、配额、审批门、步骤/运行落库 |
 | 内置智能体 | 6 个内置智能体种子（assistant / inspection / alert_analysis / rca / change_analysis / capacity），支持自定义智能体 CRUD、白名单、版本与乐观锁 |
-| 确定性诊断 | 13 个确定性分析器（Pod / Deployment / StatefulSet / DaemonSet / Node / NodeVersion / PVC / Service / Ingress / IngressCert / CoreDNS / HPA / PDB），诊断编排与巡检报告落库；13 个内置 golden cases（`golden_test.go` 接入 `go test` / CI） |
+| 确定性诊断 | 13 个确定性分析器（Pod / Deployment / StatefulSet / DaemonSet / Node / NodeVersion / PVC / Service / Ingress / IngressCert / CoreDNS / HPA / PDB），诊断编排与巡检报告落库；13 个内置 golden cases（`golden.go` 定义；`*_test.go` 单测文件不提交仓库） |
 | 自动触发 | 每日巡检定时任务（默认 `0 2 * * *`）与告警事件分析钩子（事件创建后异步触发，冷却默认 600 秒） |
 | 根因分析（RCA） | 独立 `POST /pixiu/aiops/rca`，构造上下文调用内置 `rca` 智能体，解析 JSON 结论并合并工具证据链/时间线 |
 | 审批与护栏 | 审批策略 + 审批中心 API + Runtime 轮询等待与令牌消费；工具输出脱敏/防注入包裹（`aiops_guard` 默认开启） |
 | 前端 | pixiu-ui 7 个页面路由（菜单可见：模型配置 / 智能体 / 对话记录 / MCP 服务 / 审批中心；隐藏入口：智能诊断 / 根因分析 `isHide`）+ 全局浮窗助手 `art-aiops-assistant` |
-| 测试现状 | `pkg/aiops/analyzer` 有 `golden_test.go`（13 个 golden cases，接入 `go test`）；其余 `pkg/aiops`、`pkg/controller/aiops`、`api/server/router/aiops` 下无 `*_test.go`；前端有 3 个 vitest spec 文件 |
+| 测试现状 | 仓库不提交 `*_test.go`（临时验证测试跑通后删除）；`pkg/aiops/analyzer` 提供 13 个 golden cases（`golden.go`，验证时临时调用 `RunGoldenCases()`）；`pkg/aiops`、`pkg/controller/aiops`、`api/server/router/aiops` 无 `*_test.go`；前端有 3 个 vitest spec 文件 |
 
 相对 v2 的关键校正（详见第 15 节）：
 
@@ -59,7 +59,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | --- | --- | --- |
 | MCP 作为唯一能力总线 | 内置工具与外部 MCP 工具统一注册到 `pkg/aiops/mcp.Registry`；Agent Runtime、对外 MCP Server、`GET /pixiu/mcp/tools` 均从同一 Registry 取工具与执行 | 已实现 |
 | Agent 作为平台资源 | `aiops_agents` 表 + `/pixiu/aiops/agents` CRUD + 版本号 + 乐观锁 + 启停 + 工具白名单 + 审批策略；内置 6 个智能体启动时幂等种子 | 已实现 |
-| 确定性优先、LLM 增强 | 资源异常判定由 `pkg/aiops/analyzer` 的 13 个规则分析器确定性产出；LLM 用于解读、根因推理与巡检汇总；RCA 结论要求 JSON 并做容错解析 | 已实现（13 个 golden cases 已接入 `go test`） |
+| 确定性优先、LLM 增强 | 资源异常判定由 `pkg/aiops/analyzer` 的 13 个规则分析器确定性产出；LLM 用于解读、根因推理与巡检汇总；RCA 结论要求 JSON 并做容错解析 | 已实现（13 个 golden cases，临时测试验证后删除） |
 | 双向 MCP | 入向：`/pixiu/mcp` 对外提供工具；出向：`aiops_mcp_servers` 接入外部 MCP Server 并同步为 `mcp_<server>_<tool>` 工具 | 已实现 |
 | Human-in-the-loop | 智能体审批策略（`never` / `write_always` / `write_high_risk`）+ Runtime 审批门 + `aiops_approvals` + 审批中心 API；非管理员仅可查看自己的待审批/记录 | 部分实现（链路完整，但内置工具全只读，当前内置场景不会触发写审批；`write_high_risk` 运行时与 `write_always` 等价） |
 | AgentOps 可观测 | `aiops_agent_runs` / `aiops_agent_steps` / `messages` / `executions` 落库 + SSE 事件流（计划、模型流式、工具、反思、审批、结束） | 部分实现（无独立指标/看板，无 HTTP 取消接口，`cost` 恒为 0） |
@@ -125,7 +125,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 工具总线 | `pkg/aiops/mcp/`（`registry.go` / `server.go` / `client.go` / `builtin.go`） | 工具注册/授权/执行/截断、对外 MCP Server、外部 MCP Client、内置工具 |
 | Runtime | `pkg/aiops/agent/`（`runtime.go` / `quota.go` / `prompts.go`） | ReAct 循环、SSE 事件、审批门、配额与预算、护栏、提示词 |
 | 护栏 | `pkg/aiops/guard/guard.go` | 脱敏、不可信内容包裹、注入检测 |
-| 确定性诊断 | `pkg/aiops/analyzer/`（`types.go` / `collect.go` / `analyzers.go` / `production_analyzers.go` / `golden.go` / `golden_test.go`） | 快照采集、13 个规则分析器、golden cases（`go test` 接入） |
+| 确定性诊断 | `pkg/aiops/analyzer/`（`types.go` / `collect.go` / `analyzers.go` / `production_analyzers.go` / `golden.go`） | 快照采集、13 个规则分析器、golden cases（`golden.go`） |
 | 诊断编排 | `pkg/aiops/diagnostic/run.go` | 集群解析与授权、采集、分析、报告/问题落库 |
 | RCA 解析 | `pkg/aiops/rca/parse.go` | 从模型文本中解析 JSON/回退文本为结论、根因、证据链、时间线与置信度 |
 | 业务控制器 | `pkg/controller/aiops/{provider,account,conversation,agent,approval,mcpserver,diagnostic,rca}`、`respond.go` | 各资源 CRUD、运行、审批、诊断、RCA 与流式对话 |
@@ -575,10 +575,10 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 - 模块名为 diagnostic，但落库表沿用 `aiops_inspection_reports` / `aiops_diagnostic_issues`（巡检与手动诊断/工具触发共用同一套报告与问题表，以 `trigger_type` 区分 `manual` / `inspection` / `tool`）。
 - 控制器（`pkg/controller/aiops/diagnostic/controller.go`）：`Trigger` 要求 `cluster`，调用 `diagnosticengine.Run`（`TraceId` 取 gin requestid，`UserId` 取当前用户）；`List` 分页、支持 `cluster_name` 过滤，非 root/admin 仅看自己、root/admin 可按 `user_id` 过滤，修改时间倒序；`Get` 返回报告 + 问题，可见性 root/admin 或归属者，否则 404。
 
-### 7.4 Golden Cases（`pkg/aiops/analyzer/golden.go` / `golden_test.go`）
+### 7.4 Golden Cases（`pkg/aiops/analyzer/golden.go`）
 
 - 内置 13 个用例：`pod-crashloop-and-oom`、`node-deployment-service`、`statefulset-daemonset`、`node-version-skew`、`coredns-single-replica`、`ingress-pvc`、`healthy-empty-snapshot`、`statefulset-daemonset-critical`、`workload-rollout-stalled`、`node-version-skew-tie`、`ingress-cert-thresholds`、`coredns-hpa-min-replicas`、`coredns-zero-available`。
-- 提供 `GoldenCases()` 与 `RunGoldenCases()`（基于 `DefaultRegistry` 精确匹配预期问题，不使用 LLM）；`golden_test.go` 的 `TestGoldenCases` 将其接入 `go test ./...`（CI `Run pixiu unit test` 步骤执行）。
+- 提供 `GoldenCases()` 与 `RunGoldenCases()`（基于 `DefaultRegistry` 精确匹配预期问题，不使用 LLM）；按仓库规范不提交 `*_test.go`，验证时临时创建测试调用 `RunGoldenCases()`，跑通后删除。
 - 覆盖点：各分析器 critical/warning、空快照负控、证书 30/7 天与过期边界、fixture 固定 `Snapshot.Now`、HPA 提升 CoreDNS 期望副本、滚动更新卡住与错调度。
 
 ---
@@ -945,7 +945,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 成本/计费（pricing、cost） | `aiops_agent_runs.cost` 恒写 0，无成本计算 | 未实现 |
 | 前端对话流展示多步计划/审批/思考过程 | 浮窗仅处理 status/delta/tool_start/tool_result/complete/error，其余事件忽略；对话记录页可看会话与执行记录；计划/审批在智能体页/审批中心查看 | 调整 |
 | 对话记录关键词搜索 | 前端传 `conversation_title`，后端会话列表不支持该参数（仅 provider 过滤） | 未实现（前后端未对齐） |
-| 后端测试与 Golden Cases 接入 | `pkg/aiops/analyzer/golden_test.go` 已接入 13 个 golden cases（`go test ./...` / CI）；其余 `pkg/aiops`、`pkg/controller/aiops` 仍无 `*_test.go` | 部分实现（analyzer golden 已接入，其余模块待补） |
+| 后端测试与 Golden Cases 接入 | 仓库不提交 `*_test.go`；`pkg/aiops/analyzer/golden.go` 提供 13 个 golden cases（临时测试验证后删除） | 部分实现（golden 用例已备，其余模块待补） |
 | 租户与多租户隔离、行业趋势、阶段路线图（v2 叙述性内容） | 不在当前实现范围，本文档不再保留 | 未实现或已移除 |
 
 ---
@@ -969,10 +969,10 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 范围 | 现状 |
 | --- | --- |
-| 后端 `pkg/aiops/analyzer` | `golden_test.go`（`TestGoldenCases`，13 个 golden cases，已接入 `go test`）；其余 `pkg/aiops/**` 无 `*_test.go` |
+| 后端 `pkg/aiops/analyzer` | `golden.go` 提供 13 个 golden cases；仓库无 `*_test.go` |
 | 后端 `pkg/controller/aiops/**` | 无 `*_test.go` |
 | 后端 `api/server/router/aiops/**` | 无 `*_test.go` |
-| 后端 Golden Cases | `pkg/aiops/analyzer/golden_test.go` 调用 `RunGoldenCases()`，随 CI `go test ./...` 执行 |
+| 后端 Golden Cases | `pkg/aiops/analyzer/golden.go` 提供 `GoldenCases()` / `RunGoldenCases()`；不提交 `*_test.go`，验证时临时测试调用后删除 |
 | 前端 vitest | `src/utils/aiops-markdown.spec.ts`、`src/components/core/layouts/art-aiops-assistant/index.spec.ts`、`src/views/system/aiops-conversations/index.spec.ts`（本次未执行） |
 
 ### 16.3 未覆盖风险与验证建议
@@ -992,7 +992,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 按优先级建议：
 
 1. **补齐工具面与审批真实路径**：实现 `query_logs`；在接入写工具（如重启工作负载、扩缩容）时同步补全 `write_high_risk` 的风险分级（工具风险从 read/write 二值扩展为更细粒度，或按工具元数据映射），并端到端验证审批门 + 令牌消费。
-2. **补齐自动化测试**：`analyzer` 已接入 13 个 golden cases，后续补 `Collect` 与其余规则分支；为 `rca.Parse`（JSON/中文键/回退/置信度）、`guard`（脱敏与标签中和）、`llm` 协议报文、`mcp` Registry 授权与截断、`runtime` 审批/配额/预算分支补单元测试；前端补 e2e（助手浮窗、审批、诊断/RCA 详情）。
+2. **补齐自动化测试**：`analyzer` 已有 13 个 golden cases（`golden.go`，临时测试验证），后续补 `Collect` 与其余规则分支；为 `rca.Parse`（JSON/中文键/回退/置信度）、`guard`（脱敏与标签中和）、`llm` 协议报文、`mcp` Registry 授权与截断、`runtime` 审批/配额/预算分支补单元测试；前端补 e2e（助手浮窗、审批、诊断/RCA 详情）。
 3. **管理 API 按需再设计**：配额、告警策略、消息列表、取消运行等闲置 HTTP API 已按“未使用即移除”原则下线，仅保留底层表/DAO（配额被 Runtime 校验、告警策略被告警分析器读取）。若后续产品需要可视化配置或取消运行，需同时设计权限、前端入口与审计后再新增，避免恢复无调用方的接口。
 4. **敏感数据治理**：将 `aiops_accounts.api_key` 纳入 `encryptutil` AES-GCM 加密存储并支持密钥轮换/迁移脚本；对外部 MCP endpoint 增加出站目标校验或白名单，降低管理员误配风险。
 5. **前后端对齐**：会话记录关键词搜索（后端支持标题过滤或移除无效参数）；浮窗消费 `plan` / `agent_start` / `agent_end` / `approval_required` 等事件以展示多步过程与审批入口，或明确保持"浮窗仅对话、审批在审批中心"的分工并移除未用类型。
