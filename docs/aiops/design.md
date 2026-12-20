@@ -110,7 +110,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 └──────────────────────────────────────────────────────────────────────┘
 
 外部触发面：
-- pkg/jobmanager/inspection_task.go（每分钟扫描到期巡检任务）→ scenario.InspectionRunner.RunTask
+- pkg/jobmanager/inspection.go（每分钟扫描到期巡检任务）→ scenario.InspectionRunner.RunTask
 - pkg/controller/alert/engine/trigger.go → notifyEventAnalyzers → scenario.AlertAnalyzer
 - 外部 MCP Server（sse / streamable_http）← pkg/aiops/mcp/client.go
 ```
@@ -130,9 +130,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 实时事件流 | `pkg/aiops/runstream/hub.go` | 进程内按 reportId 缓冲/广播巡检执行事件（完成后 TTL 5 分钟保留回放；单实例内存） |
 | RCA 解析 | `pkg/aiops/rca/parse.go` | 从模型文本中解析 JSON/回退文本为结论、根因、证据链、时间线与置信度 |
 | 业务控制器 | `pkg/controller/aiops/{provider,account,conversation,agent,approval,mcpserver,diagnostic,inspectiontask,rca}`、`respond.go` | 各资源 CRUD、运行、审批、诊断、巡检任务、RCA 与流式对话 |
-| 触发适配 | `pkg/controller/aiops/scenario/`、`pkg/jobmanager/inspection_task.go`、`pkg/controller/alert/engine/` | 巡检 runner 与任务调度、告警事件分析器与事件回调 |
+| 触发适配 | `pkg/controller/aiops/scenario/`、`pkg/jobmanager/inspection.go`、`pkg/controller/alert/engine/` | 巡检 runner 与任务调度、告警事件分析器与事件回调 |
 | 数据模型 | `pkg/db/model/aiops*.go`、`pkg/db/aiops.go` | 17 张表模型与 DAO 接口 |
-| 类型契约 | `pkg/types/aiops.go`、`aiops_diagnostic.go`、`aiops_inspection_task.go`、`aiops_quota.go`、`aiops_rca.go` | 请求/响应/SSE 事件结构 |
+| 类型契约 | `pkg/types/aiops.go`、`aiops_diagnostic.go`、`aiops_inspection.go`、`aiops_quota.go`、`aiops_rca.go` | 请求/响应/SSE 事件结构 |
 | 配置 | `cmd/app/config/config.go`、`cmd/app/options/options.go` | `aiops_guard`、`encrypt_key`、巡检任务与告警分析器注册 |
 | 加密工具 | `pkg/util/encryptutil/encrypt.go` | SHA-256 派生密钥、AES-GCM 加解密 |
 | 前端 | `pixiu-ui/src/router/modules/aiops.ts`、`src/api/aiops*.ts`、`src/views/system/aiops-*`、`src/components/core/layouts/art-aiops-assistant/` | 页面、API 封装、浮窗助手、Markdown 渲染 |
@@ -504,7 +504,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 智能体 | 触发方式 | 状态 |
 | --- | --- | --- |
 | `assistant` | 浮窗 `POST /pixiu/aiops/chat/stream`（`TriggerType=manual`，优先库中内置/assistant 场景记录，缺失回退内存默认） | 已实现 |
-| `inspection` | `pkg/jobmanager/inspection_task.go` 任务 `aiops-inspection-task-scheduler`，cron `* * * * *`（每分钟扫描 `aiops_inspection_tasks` 启用任务）：`daily_time == HH:MM` 且当日未执行时将 `last_run_at` 置为当前时间并异步调用 `scenario.InspectionRunner.RunTask`（单任务单集群，归属用户上下文）；prompt：`执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。`；`triggerRef="inspection:<taskId>:<YYYY-MM-DD>"`；`InspectionRunner.RunTask` 以任务归属用户上下文跑确定性诊断（`TriggerType="inspection"`，`TaskId=task.Id`）后调用 `RunBuiltin(..., "inspection", prompt, "cron", triggerRef, summary)`；无任务则不巡检 | 已实现 |
+| `inspection` | `pkg/jobmanager/inspection.go` 任务 `aiops-inspection-task-scheduler`，cron `* * * * *`（每分钟扫描 `aiops_inspection_tasks` 启用任务）：`daily_time == HH:MM` 且当日未执行时将 `last_run_at` 置为当前时间并异步调用 `scenario.InspectionRunner.RunTask`（单任务单集群，归属用户上下文）；prompt：`执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。`；`triggerRef="inspection:<taskId>:<YYYY-MM-DD>"`；`InspectionRunner.RunTask` 以任务归属用户上下文跑确定性诊断（`TriggerType="inspection"`，`TaskId=task.Id`）后调用 `RunBuiltin(..., "inspection", prompt, "cron", triggerRef, summary)`；无任务则不巡检 | 已实现 |
 | `alert_analysis` | 新告警事件创建后 `pkg/controller/alert/engine/trigger.go` 调 `notifyEventAnalyzers(event)`；`analyzer.go` 全局 `RegisterEventAnalyzer`，每个分析器独立 goroutine + recover + `eventAnalyzerTimeout=2m` + `db.WithDBContext`；`scenario.AlertAnalyzer` 冷却窗口取 `aiops_alert_policies.cooldown_window`（默认 600 秒，分钟转秒），指纹 `ruleId|clusterId|resourceType|namespace|name`，inmem `inflight` / `recent` map 去重（最多 4096 指纹），超时 2 分钟，`RunBuiltin(ctx, "alert_analysis", buildAlertAnalysisInput(event), "alert", "alert_event:<id>", "")`，成功后 `UpdateWithoutVersion` 回写 `alert_events.ai_summary`；已有 `ai_summary`、事件无效或策略禁用时跳过；空结果记告警日志跳过 | 已实现（重复/恢复事件不触发；`Recover` 当前为空实现） |
 | `rca` | `POST /pixiu/aiops/rca` 解析场景 `rca` 的内置启用智能体后 `Agent.Run(..., {TriggerType:"rca"})` | 已实现 |
 | `change_analysis` | 仅支持通过 `POST /pixiu/aiops/agents/:agentId/run` 手动运行 | 无自动触发 |
@@ -701,7 +701,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `aiops_approvals` | `pkg/db/model/aiops_agent.go` | `run_id`、`step_id`、`agent_id`、`trace_id`、`tool_name`、`request_id`、`args`、`args_hash`、`risk`（默认 write）、`status`（默认 pending）、`approver_id`、`approver_name`、`comment`、`token`、`expires_at`、`decided_at`、`consumed_at`、`user_id` |
 | `aiops_alert_policies` | `pkg/db/model/aiops_agent.go` | `enabled`（默认 true）、`cooldown_window`（默认 600 秒）、`token_budget`、`description`（单例策略） |
 | `aiops_inspection_reports` | `pkg/db/model/aiops_analysis.go` | `cluster_id`、`task_id`（巡检任务 ID，默认 0 表示非任务触发，索引 `idx_aiops_inspection_reports_task_id`）、`cluster_name`、`namespace`、`kind`、`name`、`trigger_type`（默认 manual）、`status`（默认 succeeded）、`summary`、`issue_count`、`critical_count`、`warning_count`、`info_count`、`error_message`、`duration`、`started_at`、`finished_at`、`trace_id`、`user_id`、`extension` |
-| `aiops_inspection_tasks` | `pkg/db/model/aiops_inspection_task.go` | `name`、`user_id`（索引）、`user_name`、`cluster_id`（索引）、`cluster_name`（索引）、`daily_time`（varchar(5)，默认 `02:00`）、`enabled`（创建接口默认 true，索引）、`last_run_at`；接口返回附带计算字段 `last_risk_level`（`critical` / `warning` / `info` / `healthy` / `failed` / 空，由最新诊断报告分级计数归纳的风险等级，不落库） |
+| `aiops_inspection_tasks` | `pkg/db/model/aiops_inspection.go` | `name`、`user_id`（索引）、`user_name`、`cluster_id`（索引）、`cluster_name`（索引）、`daily_time`（varchar(5)，默认 `02:00`）、`enabled`（创建接口默认 true，索引）、`last_run_at`；接口返回附带计算字段 `last_risk_level`（`critical` / `warning` / `info` / `healthy` / `failed` / 空，由最新诊断报告分级计数归纳的风险等级，不落库） |
 | `aiops_diagnostic_issues` | `pkg/db/model/aiops_analysis.go` | `report_id`、`cluster_id`、`cluster_name`、`kind`、`namespace`、`name`、`reason`、`severity`（默认 warning）、`message`、`evidence`、`fingerprint`（索引 `idx_aiops_diagnostic_issues_fingerprint`） |
 | `aiops_mcp_servers` | `pkg/db/model/aiops_mcp.go` | `name`（唯一 `uk_aiops_mcp_servers_name`）、`description`、`transport`、`endpoint`、`auth_type`（默认 none）、`credential`（text，加密存储，`json:"-"`）、`enabled`（默认 true）、`tool_filter`、`status`（默认 pending）、`error_message`、`last_sync_at`；注释明确仅 sse / streamable_http，有意排除 stdio |
 | `aiops_mcp_tools` | `pkg/db/model/aiops_mcp.go` | `server_id`、`name`（唯一 `uk_aiops_mcp_tools_server_name`）、`description`、`input_schema`（longtext）、`risk`（默认 read）、`enabled`（默认 true）、`last_seen` |
