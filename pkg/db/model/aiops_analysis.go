@@ -42,6 +42,7 @@ type AiopsInspectionReport struct {
 	pixiu.Model
 
 	ClusterId     int64      `gorm:"column:cluster_id;not null;default:0;index:idx_aiops_inspection_reports_cluster_id" json:"cluster_id"`
+	TaskId        int64      `gorm:"column:task_id;not null;default:0;index:idx_aiops_inspection_reports_task_id" json:"task_id"`
 	ClusterName   string     `gorm:"column:cluster_name;type:varchar(128);not null;index:idx_aiops_inspection_reports_cluster_name" json:"cluster_name"`
 	Namespace     string     `gorm:"column:namespace;type:varchar(128)" json:"namespace"`
 	Kind          string     `gorm:"column:kind;type:varchar(64)" json:"kind"`

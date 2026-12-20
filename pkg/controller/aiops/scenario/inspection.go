@@ -20,25 +20,28 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
-	"github.com/caoyingjunz/pixiu/pkg/aiops/clusteraccess"
 	diagnosticengine "github.com/caoyingjunz/pixiu/pkg/aiops/diagnostic"
+	"github.com/caoyingjunz/pixiu/pkg/aiops/runstream"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
+	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 const (
 	// inspectionAgentName must match the builtin agent seeded by the agent controller.
 	inspectionAgentName        = "inspection"
 	inspectionSummaryMaxIssues = 5
+	inspectionAgentPrompt      = "执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。"
 )
 
-// InspectionRunner runs deterministic diagnostics across all clusters, persists
-// a report per cluster and then executes the builtin inspection agent with the
-// deterministic summaries as extra context.
+// InspectionRunner runs deterministic diagnostics for one inspection task's
+// cluster, persists a report linked to the task and then executes the builtin
+// inspection agent with the deterministic summary as extra context.
 type InspectionRunner struct {
 	runner  BuiltinRunner
 	factory db.ShareDaoFactory
@@ -48,51 +51,60 @@ func NewInspectionRunner(runner BuiltinRunner, factory db.ShareDaoFactory) *Insp
 	return &InspectionRunner{runner: runner, factory: factory}
 }
 
-// Run performs one scheduled inspection cycle.
-func (r *InspectionRunner) Run(ctx context.Context, input, triggerRef string) error {
+// RunTask performs one scheduled inspection for the single cluster bound to
+// the task, using the task owner's user context for cluster authorization.
+func (r *InspectionRunner) RunTask(ctx context.Context, task *model.AiopsInspectionTask) error {
 	if r == nil || r.factory == nil {
-		return nil
+		return fmt.Errorf("inspection runner is not initialized")
 	}
-	root, err := r.factory.User().GetRoot(ctx)
-	if err != nil || root == nil {
-		return fmt.Errorf("resolve root user for inspection: %w", err)
+	if task == nil || strings.TrimSpace(task.ClusterName) == "" {
+		return fmt.Errorf("inspection task is invalid")
 	}
-	runCtx := httputils.WithUserContext(ctx, root)
-
-	clusters, err := r.factory.Cluster().List(runCtx)
+	owner, err := r.factory.User().Get(ctx, task.UserId)
 	if err != nil {
-		return fmt.Errorf("list clusters for inspection: %w", err)
+		return fmt.Errorf("resolve inspection task owner(%d): %w", task.UserId, err)
 	}
-	clusters = clusteraccess.VisibleClusters(clusters)
+	if owner == nil {
+		return fmt.Errorf("inspection task owner(%d) not found", task.UserId)
+	}
+	runCtx := httputils.WithUserContext(ctx, owner)
+	triggerRef := fmt.Sprintf("inspection:%d:%s", task.Id, time.Now().Format("2006-01-02"))
 
-	summaries := make([]string, 0, len(clusters))
-	for i := range clusters {
-		cluster := &clusters[i]
-		if strings.TrimSpace(cluster.KubeConfig) == "" {
-			klog.V(2).Infof("skip inspection diagnostic for cluster %q: empty kubeconfig", cluster.Name)
-			continue
-		}
-		report, issues, runErr := diagnosticengine.Run(runCtx, r.factory, cluster.Name, diagnosticengine.Options{
-			TriggerType: "inspection",
-			TraceId:     triggerRef,
-			UserId:      root.Id,
+	report, issues, runErr := diagnosticengine.Run(runCtx, r.factory, task.ClusterName, diagnosticengine.Options{
+		TriggerType: "inspection",
+		TraceId:     triggerRef,
+		UserId:      owner.Id,
+		TaskId:      task.Id,
+	})
+
+	var emit func(*types.AiopsStreamEvent) error
+	if report != nil && report.Id > 0 {
+		reportID := report.Id
+		runstream.Start(reportID)
+		defer runstream.Finish(reportID)
+		runstream.Publish(reportID, &types.AiopsStreamEvent{
+			Type:    "status",
+			Stage:   "started",
+			Message: "确定性诊断完成，正在生成巡检结论",
 		})
-		if runErr != nil {
-			klog.Warningf("inspection diagnostic failed for cluster %q: %v", cluster.Name, runErr)
-			summaries = append(summaries, fmt.Sprintf("- 集群 %s: 确定性诊断失败 (%v)", cluster.Name, runErr))
-			continue
+		emit = func(ev *types.AiopsStreamEvent) error {
+			runstream.Publish(reportID, ev)
+			return nil
 		}
-		if report == nil {
-			continue
-		}
-		summaries = append(summaries, formatInspectionSummary(cluster.Name, report.Status, report.IssueCount, report.CriticalCount, report.WarningCount, report.InfoCount, issues))
 	}
 
-	extraContext := strings.Join(summaries, "\n")
-	if r.runner == nil {
-		return nil
+	summary := ""
+	if runErr != nil {
+		klog.Warningf("inspection task(%d) diagnostic failed for cluster %q: %v", task.Id, task.ClusterName, runErr)
+		summary = fmt.Sprintf("- 集群 %s: 确定性诊断失败 (%v)", task.ClusterName, runErr)
+	} else if report != nil {
+		summary = formatInspectionSummary(task.ClusterName, report.Status, report.IssueCount, report.CriticalCount, report.WarningCount, report.InfoCount, issues)
 	}
-	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, input, "cron", triggerRef, extraContext, nil); err != nil {
+
+	if r.runner == nil {
+		return runErr
+	}
+	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, inspectionAgentPrompt, "cron", triggerRef, summary, emit); err != nil {
 		return fmt.Errorf("run inspection agent: %w", err)
 	}
 	return nil

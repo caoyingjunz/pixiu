@@ -34,6 +34,7 @@ type AiopsInterface interface {
 	AlertPolicy() AlertPolicyInterface
 	InspectionReport() InspectionReportInterface
 	DiagnosticIssue() DiagnosticIssueInterface
+	InspectionTask() InspectionTaskInterface
 	RcaReport() RcaReportInterface
 	Quota() QuotaInterface
 }
@@ -100,6 +101,10 @@ func (a *aiops) InspectionReport() InspectionReportInterface {
 
 func (a *aiops) DiagnosticIssue() DiagnosticIssueInterface {
 	return newDiagnosticIssue(a.db)
+}
+
+func (a *aiops) InspectionTask() InspectionTaskInterface {
+	return newInspectionTask(a.db)
 }
 
 func (a *aiops) RcaReport() RcaReportInterface {

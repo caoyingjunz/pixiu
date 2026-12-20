@@ -236,7 +236,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 		jobmanager.NewTunnelSyncer(o.Factory),
 		jobmanager.NewCronHpaEvaluator(o.Controller.Extension().Autoscaling()),
 		o.AlertEvaluator,
-		jobmanager.NewInspectionAgentJob("", scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).Run),
+		jobmanager.NewInspectionTaskJob(o.Factory, scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).RunTask),
 	}
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {
 		jobs = append(jobs, jobmanager.NewUpgradeChecker(o.UpgradeChecker, o.UpgradeChecker.Interval()))

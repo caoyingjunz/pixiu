@@ -93,6 +93,15 @@ func WithAiopsTraceId(traceId string) Options {
 	}
 }
 
+func WithAiopsRunTriggerRef(triggerRef string) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if triggerRef == "" {
+			return tx
+		}
+		return tx.Where("trigger_ref = ?", triggerRef)
+	}
+}
+
 func WithAiopsApprovalStatus(status string) Options {
 	return func(tx *gorm.DB) *gorm.DB {
 		if status == "" {

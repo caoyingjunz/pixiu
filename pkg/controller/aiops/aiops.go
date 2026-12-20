@@ -31,6 +31,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/approval"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/conversation"
 	diagnosticctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/diagnostic"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/inspectiontask"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/mcpserver"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/provider"
 	rcactrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/rca"
@@ -55,27 +56,29 @@ type Interface interface {
 	Agent() agentctrl.Interface
 	Approval() approval.Interface
 	Diagnostic() diagnosticctrl.Interface
+	InspectionTask() inspectiontask.Interface
 	Rca() rcactrl.Interface
 	AlertAnalyzer() *scenario.AlertAnalyzer
 }
 
 type controller struct {
-	cc            config.Config
-	factory       db.ShareDaoFactory
-	cipher        *encryptutil.Cipher
-	client        *http.Client
-	provider      provider.Interface
-	account       account.Interface
-	conversation  conversation.Interface
-	mcpRegistry   *mcppkg.Registry
-	mcpServer     *mcppkg.Server
-	mcpServers    mcpserver.Interface
-	agentRuntime  *agentruntime.Runtime
-	agent         agentctrl.Interface
-	approval      approval.Interface
-	diagnostic    diagnosticctrl.Interface
-	rca           rcactrl.Interface
-	alertAnalyzer *scenario.AlertAnalyzer
+	cc             config.Config
+	factory        db.ShareDaoFactory
+	cipher         *encryptutil.Cipher
+	client         *http.Client
+	provider       provider.Interface
+	account        account.Interface
+	conversation   conversation.Interface
+	mcpRegistry    *mcppkg.Registry
+	mcpServer      *mcppkg.Server
+	mcpServers     mcpserver.Interface
+	agentRuntime   *agentruntime.Runtime
+	agent          agentctrl.Interface
+	approval       approval.Interface
+	diagnostic     diagnosticctrl.Interface
+	inspectionTask inspectiontask.Interface
+	rca            rcactrl.Interface
+	alertAnalyzer  *scenario.AlertAnalyzer
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
@@ -98,22 +101,23 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 		klog.Errorf("failed to seed builtin aiops agents: %v", err)
 	}
 	return &controller{
-		cc:            cfg,
-		factory:       f,
-		cipher:        encryptutil.NewCipher(encryptutil.SaltAIOpsAccount, cfg),
-		client:        &http.Client{Timeout: 60 * time.Second},
-		provider:      provider.New(cfg, f),
-		account:       account.New(cfg, f),
-		conversation:  conversation.New(cfg, f),
-		mcpRegistry:   registry,
-		mcpServer:     mcpSrv,
-		mcpServers:    mcpServers,
-		agentRuntime:  rt,
-		agent:         agentCtrl,
-		approval:      approval.New(cfg, f),
-		diagnostic:    diagnosticctrl.New(cfg, f),
-		rca:           rcactrl.New(cfg, f, agentCtrl),
-		alertAnalyzer: alertAnalyzer,
+		cc:             cfg,
+		factory:        f,
+		cipher:         encryptutil.NewCipher(encryptutil.SaltAIOpsAccount, cfg),
+		client:         &http.Client{Timeout: 60 * time.Second},
+		provider:       provider.New(cfg, f),
+		account:        account.New(cfg, f),
+		conversation:   conversation.New(cfg, f),
+		mcpRegistry:    registry,
+		mcpServer:      mcpSrv,
+		mcpServers:     mcpServers,
+		agentRuntime:   rt,
+		agent:          agentCtrl,
+		approval:       approval.New(cfg, f),
+		diagnostic:     diagnosticctrl.New(cfg, f),
+		inspectionTask: inspectiontask.New(cfg, f, scenario.NewInspectionRunner(agentCtrl, f).RunTask),
+		rca:            rcactrl.New(cfg, f, agentCtrl),
+		alertAnalyzer:  alertAnalyzer,
 	}
 }
 
@@ -147,6 +151,10 @@ func (c *controller) Approval() approval.Interface {
 
 func (c *controller) Diagnostic() diagnosticctrl.Interface {
 	return c.diagnostic
+}
+
+func (c *controller) InspectionTask() inspectiontask.Interface {
+	return c.inspectionTask
 }
 
 func (c *controller) Rca() rcactrl.Interface {

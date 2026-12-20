@@ -20,16 +20,16 @@ v2 设计稿（2026-12-15，基线 `master@65c7df68`）描述的是目标方案�
 
 | 维度 | 实现现状 |
 | --- | --- |
-| 数据存储 | MySQL（GORM），16 张 AIOps 相关表，模型在 `pkg/db/model/aiops*.go` 中通过 `init()` 调用 `register(...)` 注册迁移；DAO 统一收敛到 `pkg/db/aiops.go` 的 `AiopsInterface` |
+| 数据存储 | MySQL（GORM），17 张 AIOps 相关表，模型在 `pkg/db/model/aiops*.go` 中通过 `init()` 调用 `register(...)` 注册迁移；DAO 统一收敛到 `pkg/db/aiops.go` 的 `AiopsInterface` |
 | 模型层 | Provider（3 种协议）、Account（按用户归属）、模型客户端（流式 + 工具调用 + 重试）、会话/消息/执行记录、配额 |
 | MCP 总线 | 自研 `Registry` 统一管理内置工具与外部 MCP 工具；内置 9 个只读工具；对外 MCP Server 支持 StreamableHTTP 与 SSE（仅 tools 能力）；对外部 MCP Server 支持 `sse` / `streamable_http` 客户端接入 |
 | Agent Runtime | `pkg/aiops/agent/runtime.go` 实现 ReAct 循环：计划步、LLM 步、工具步、反思步、审批步，支持 SSE 事件、护栏、配额、审批门、步骤/运行落库 |
 | 内置智能体 | 6 个内置智能体种子（assistant / inspection / alert_analysis / rca / change_analysis / capacity），支持自定义智能体 CRUD、白名单、版本与乐观锁 |
 | 确定性诊断 | 13 个确定性分析器（Pod / Deployment / StatefulSet / DaemonSet / Node / NodeVersion / PVC / Service / Ingress / IngressCert / CoreDNS / HPA / PDB），诊断编排与巡检报告落库；13 个内置 golden cases（`golden.go` 定义；`*_test.go` 单测文件不提交仓库） |
-| 自动触发 | 每日巡检定时任务（默认 `0 2 * * *`）与告警事件分析钩子（事件创建后异步触发，冷却默认 600 秒） |
+| 自动触发 | 巡检任务调度（`aiops_inspection_tasks`，每任务绑定单集群 + 每日 `HH:MM`，无任务则不巡检）与告警事件分析钩子（事件创建后异步触发，冷却默认 600 秒） |
 | 根因分析（RCA） | 独立 `POST /pixiu/aiops/rca`，构造上下文调用内置 `rca` 智能体，解析 JSON 结论并合并工具证据链/时间线 |
 | 审批与护栏 | 审批策略 + 审批中心 API + Runtime 轮询等待与令牌消费；工具输出脱敏/防注入包裹（`aiops_guard` 默认开启） |
-| 前端 | pixiu-ui 7 个页面路由（菜单可见：模型配置 / 智能体 / 对话记录 / MCP 服务 / 审批中心；隐藏入口：智能诊断 / 根因分析 `isHide`）+ 全局浮窗助手 `art-aiops-assistant` |
+| 前端 | pixiu-ui 8 个页面路由（菜单可见：模型配置 / 智能体 / 对话记录 / 智能巡检 / MCP 服务 / 审批中心；隐藏入口：智能诊断 / 根因分析 `isHide`）+ 全局浮窗助手 `art-aiops-assistant` |
 | 测试现状 | 仓库不提交 `*_test.go`（临时验证测试跑通后删除）；`pkg/aiops/analyzer` 提供 13 个 golden cases（`golden.go`，验证时临时调用 `RunGoldenCases()`）；`pkg/aiops`、`pkg/controller/aiops`、`api/server/router/aiops` 无 `*_test.go`；前端有 3 个 vitest spec 文件 |
 
 相对 v2 的关键校正（详见第 15 节）：
@@ -76,7 +76,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ pixiu-ui（dev/20261218-1）                                            │
-│  AI 运维 7 个页面路由 + 浮窗助手 art-aiops-assistant + api/aiops*.ts  │
+│  AI 运维 8 个页面路由 + 浮窗助手 art-aiops-assistant + api/aiops*.ts  │
 └───────────────────────────┬──────────────────────────────────────────┘
                             │ HTTP / SSE（平台 JWT 或 AK/SK）
 ┌───────────────────────────▼──────────────────────────────────────────┐
@@ -84,7 +84,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 │  requestid → Cors → Logger → 限流 → Authentication → Authorization    │
 │  → Admission → Audit                                                 │
 ├──────────────────────────────────────────────────────────────────────┤
-│ api/server/router/aiops（/pixiu/aiops/*、/pixiu/mcp/*，49 条路由）     │
+│ api/server/router/aiops（/pixiu/aiops/*、/pixiu/mcp/*，56 条路由）     │
 │  aiops.go（入口）/ sse.go / provider_routes.go / account_routes.go   │
 │  conversation_routes.go / respond_routes.go / agent_routes.go / ...    │
 │  mcp_routes.go / diagnostic_routes.go / rca_routes.go                 │
@@ -98,7 +98,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
     │               │                │                │
 ┌───▼─────┐  ┌──────▼──────┐  ┌──────▼──────┐  ┌──────▼───────┐
 │ llm     │  │ agent       │  │ mcp 总线     │  │ diagnostic   │
-│ client  │  │ runtime     │  │ registry /   │  │ analyzer(8)  │
+│ client  │  │ runtime     │  │ registry /   │  │ analyzer(13) │
 │ (3 协议) │  │ quota /     │  │ server /     │  │ rca/parse    │
 │         │  │ guard /     │  │ client       │  │              │
 │         │  │ prompts     │  │ builtin(9)   │  │              │
@@ -106,11 +106,11 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
     └───────────────┴────────────────┴────────────────┘
                             │
 ┌───────────────────────────▼──────────────────────────────────────────┐
-│ pkg/db（GORM / MySQL）：16 张 AIOps 相关表                            │
+│ pkg/db（GORM / MySQL）：17 张 AIOps 相关表                            │
 └──────────────────────────────────────────────────────────────────────┘
 
 外部触发面：
-- pkg/jobmanager/inspection_agent.go（cron 巡检）→ scenario.InspectionRunner
+- pkg/jobmanager/inspection.go（每分钟扫描到期巡检任务）→ scenario.InspectionRunner.RunTask
 - pkg/controller/alert/engine/trigger.go → notifyEventAnalyzers → scenario.AlertAnalyzer
 - 外部 MCP Server（sse / streamable_http）← pkg/aiops/mcp/client.go
 ```
@@ -119,7 +119,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 模块 | 路径 | 职责 |
 | --- | --- | --- |
-| 路由 | `api/server/router/aiops/`（10 个文件：`aiops.go` 入口、`sse.go` 公共 SSE 工具、8 个资源路由文件） | 注册 `/pixiu/aiops/*` 与 `/pixiu/mcp/*` 路由，统一经 `apiregistry.Group{Name: "AI运维"}`；每个资源文件提供 `initXxxRoutes` |
+| 路由 | `api/server/router/aiops/`（11 个文件：`aiops.go` 入口、`sse.go` 公共 SSE 工具、9 个资源路由文件） | 注册 `/pixiu/aiops/*` 与 `/pixiu/mcp/*` 路由，统一经 `apiregistry.Group{Name: "AI运维"}`；每个资源文件提供 `initXxxRoutes` |
 | 装配 | `pkg/controller/aiops/aiops.go` | 构建 Registry、内置工具、MCP Server、外部 MCP 管理、Runtime、Agent 控制器并完成初始化 |
 | 模型客户端 | `pkg/aiops/llm/llm.go` | 三协议流式补全、工具调用、Usage 归一化、重试 |
 | 工具总线 | `pkg/aiops/mcp/`（`registry.go` / `server.go` / `client.go` / `builtin.go`） | 工具注册/授权/执行/截断、对外 MCP Server、外部 MCP Client、内置工具 |
@@ -127,11 +127,12 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 护栏 | `pkg/aiops/guard/guard.go` | 脱敏、不可信内容包裹、注入检测 |
 | 确定性诊断 | `pkg/aiops/analyzer/`（`types.go` / `collect.go` / `analyzers.go` / `production_analyzers.go` / `golden.go`） | 快照采集、13 个规则分析器、golden cases（`golden.go`） |
 | 诊断编排 | `pkg/aiops/diagnostic/run.go` | 集群解析与授权、采集、分析、报告/问题落库 |
+| 实时事件流 | `pkg/aiops/runstream/bus.go` | 进程内按 reportId 缓冲/广播巡检执行事件（完成后 TTL 5 分钟保留回放；单实例内存） |
 | RCA 解析 | `pkg/aiops/rca/parse.go` | 从模型文本中解析 JSON/回退文本为结论、根因、证据链、时间线与置信度 |
-| 业务控制器 | `pkg/controller/aiops/{provider,account,conversation,agent,approval,mcpserver,diagnostic,rca}`、`respond.go` | 各资源 CRUD、运行、审批、诊断、RCA 与流式对话 |
-| 触发适配 | `pkg/controller/aiops/scenario/`、`pkg/jobmanager/inspection_agent.go`、`pkg/controller/alert/engine/` | 巡检 runner 与定时任务、告警事件分析器与事件回调 |
-| 数据模型 | `pkg/db/model/aiops*.go`、`pkg/db/aiops.go` | 16 张表模型与 DAO 接口 |
-| 类型契约 | `pkg/types/aiops.go`、`aiops_diagnostic.go`、`aiops_quota.go`、`aiops_rca.go` | 请求/响应/SSE 事件结构 |
+| 业务控制器 | `pkg/controller/aiops/{provider,account,conversation,agent,approval,mcpserver,diagnostic,inspectiontask,rca}`、`respond.go` | 各资源 CRUD、运行、审批、诊断、巡检任务、RCA 与流式对话 |
+| 触发适配 | `pkg/controller/aiops/scenario/`、`pkg/jobmanager/inspection.go`、`pkg/controller/alert/engine/` | 巡检 runner 与任务调度、告警事件分析器与事件回调 |
+| 数据模型 | `pkg/db/model/aiops*.go`、`pkg/db/aiops.go` | 17 张表模型与 DAO 接口 |
+| 类型契约 | `pkg/types/aiops.go`、`aiops_diagnostic.go`、`aiops_inspection.go`、`aiops_quota.go`、`aiops_rca.go` | 请求/响应/SSE 事件结构 |
 | 配置 | `cmd/app/config/config.go`、`cmd/app/options/options.go` | `aiops_guard`、`encrypt_key`、巡检任务与告警分析器注册 |
 | 加密工具 | `pkg/util/encryptutil/encrypt.go` | SHA-256 派生密钥、AES-GCM 加解密 |
 | 前端 | `pixiu-ui/src/router/modules/aiops.ts`、`src/api/aiops*.ts`、`src/views/system/aiops-*`、`src/components/core/layouts/art-aiops-assistant/` | 页面、API 封装、浮窗助手、Markdown 渲染 |
@@ -154,9 +155,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 `POST /pixiu/aiops/agents/:agentId/run` → `agent.Run`：可见性校验 → 启用校验 → 账号解析（`agent.AccountId`，否则当前用户首个账号；root 可回退任意账号）→ 可选读取会话历史 → `Runtime.Run`（`TriggerRef="agent:<id>"`，默认 `TriggerType=manual`）→ SSE（`Accept: text/event-stream` 或 `?stream=true|1|yes`）或 JSON 返回 `AiopsAgentRunResult`。配额超限 429，其他运行错误 502。
 
-**链 C：每日巡检（cron）**
+**链 C：每日巡检（巡检任务驱动）**
 
-`jobmanager` 中 `aiops-inspection-agent` 任务（默认 cron `0 2 * * *`）→ `InspectionRunner.Run`：以 root 身份列出全部集群（跳过空 kubeconfig）→ 逐集群调用 `diagnosticengine.Run`（`TriggerType="inspection"`，`TraceId=triggerRef`，`triggerRef="inspection:YYYY-MM-DD"`）→ 汇总每集群状态/问题数/前 5 条主要问题为 `extraContext` → `Agent.RunBuiltin(ctx, "inspection", input, "cron", triggerRef, extraContext)`。
+巡检任务存储在 `aiops_inspection_tasks`（每任务 = 名称 + 单集群 `cluster_id`/`cluster_name` + 每日执行时间 `daily_time` HH:MM + `enabled` + 归属 `user_id`/`user_name` + `last_run_at`），由 `/pixiu/aiops/inspection-tasks` CRUD 管理。`jobmanager` 中 `aiops-inspection-task-scheduler` 任务每分钟（`* * * * *`）扫描启用任务 → 对 `daily_time == 当前 HH:MM` 且当日尚未执行的任务：先更新 `last_run_at` 再异步派发（同任务 in-flight 去重，每任务每日最多触发一次，服务器本地时区）→ `InspectionRunner.RunTask`：加载任务归属用户并以该用户上下文（经 `clusteraccess.Authorize` 校验集群权限）对任务指定集群调用 `diagnosticengine.Run`（`TriggerType="inspection"`，`TraceId="inspection:<taskId>:<YYYY-MM-DD>"`，`TaskId=task.Id`，报告落库含 `task_id`）→ 生成单集群摘要 `extraContext`（确定性诊断失败时该行写「确定性诊断失败」）→ `Agent.RunBuiltin(ctx, "inspection", prompt, "cron", triggerRef, extraContext)`。无巡检任务时不触发任何巡检。手动立即执行：`POST /pixiu/aiops/inspection-tasks/:taskId/run`（root/admin 或归属者，越权 404；忽略 `enabled`，停用任务也可执行）：先同步更新 `last_run_at = now`，再异步调用同一 `InspectionRunner.RunTask` 执行链（控制器内 in-flight map 守卫，同一任务手动执行进行中再次触发返回 409）；因与定时任务共享 `last_run_at` 且按日防重，同一任务当天手动执行后当天定时触发会被 `inspectionTaskDue` 跳过；手动执行产生的报告/运行记录仍按 inspection 链路落库并带 `task_id`，可在智能诊断与智能体运行记录查看。巡检任务列表「查看」复用现有诊断接口：先 `GET /pixiu/aiops/diagnostics?task_id=<taskId>` 取该任务的执行记录（按 id 倒序），再 `GET /pixiu/aiops/diagnostics/:reportId` 取问题清单；对巡检任务报告详情还会按 `trigger_ref = report.trace_id`、场景 `inspection`、开始时间与报告结束时间最接近（并列/缺时间回退最新 id）匹配一次 `aiops_agent_runs`，附带 `agent_run_id` / `agent_status` / `agent_output`（巡检智能体 Markdown 结论）。实时过程：`RunTask` 在确定性诊断完成拿到 report 后调用 `runstream.Start(reportId)` 并发布起始 status 事件（`Stage=started, Message="确定性诊断完成，正在生成巡检结论"`），向 `RunBuiltin` 传入 emit 回调把 Runtime 事件（`plan` / `agent_start` / `status` / `delta` / `tool_start` / `tool_result` / `approval_required` / `reflect` / `agent_end`）逐条 `runstream.Publish(reportId, ev)`，执行结束 `runstream.Finish(reportId)`（保留 5 分钟供回放）；前端结果抽屉生成中订阅 `GET /pixiu/aiops/diagnostics/:reportId/stream`（SSE）实时展示执行过程时间线与 delta 逐字 Markdown，收到 `agent_end`/流关闭后刷新详情收口；无活跃流或断流时回退现有 2s 轮询。最近巡检状态（风险等级）：巡检任务列表/详情/更新返回体附带计算字段 `last_risk_level`（不落库）：取该任务最新一条诊断报告（`aiops_inspection_reports` 按 `task_id` + `id DESC` 取 1 条），归纳规则：无报告 → `""`；诊断报告 running → `""`；诊断报告 failed → `failed`；否则 `critical_count > 0` → `critical`；`warning_count > 0` → `warning`；`info_count > 0` → `info`；否则 `healthy`；查询失败仅告警、状态置空不影响列表/详情。
 
 **链 D：告警事件分析**
 
@@ -503,13 +504,13 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 智能体 | 触发方式 | 状态 |
 | --- | --- | --- |
 | `assistant` | 浮窗 `POST /pixiu/aiops/chat/stream`（`TriggerType=manual`，优先库中内置/assistant 场景记录，缺失回退内存默认） | 已实现 |
-| `inspection` | `pkg/jobmanager/inspection_agent.go` 任务 `aiops-inspection-agent`，cron 默认 `0 2 * * *`（空配置走默认），prompt：`执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。`；`triggerRef="inspection:" + now.Format("2006-01-02")`；`scenario.InspectionRunner` 逐集群跑确定性诊断（`TriggerType="inspection"`）后拼接摘要调用 `RunBuiltin(..., "inspection", input, "cron", triggerRef, extraContext)` | 已实现 |
+| `inspection` | `pkg/jobmanager/inspection.go` 任务 `aiops-inspection-task-scheduler`，cron `* * * * *`（每分钟扫描 `aiops_inspection_tasks` 启用任务）：`daily_time == HH:MM` 且当日未执行时将 `last_run_at` 置为当前时间并异步调用 `scenario.InspectionRunner.RunTask`（单任务单集群，归属用户上下文）；prompt：`执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。`；`triggerRef="inspection:<taskId>:<YYYY-MM-DD>"`；`InspectionRunner.RunTask` 以任务归属用户上下文跑确定性诊断（`TriggerType="inspection"`，`TaskId=task.Id`）后调用 `RunBuiltin(..., "inspection", prompt, "cron", triggerRef, summary)`；无任务则不巡检 | 已实现 |
 | `alert_analysis` | 新告警事件创建后 `pkg/controller/alert/engine/trigger.go` 调 `notifyEventAnalyzers(event)`；`analyzer.go` 全局 `RegisterEventAnalyzer`，每个分析器独立 goroutine + recover + `eventAnalyzerTimeout=2m` + `db.WithDBContext`；`scenario.AlertAnalyzer` 冷却窗口取 `aiops_alert_policies.cooldown_window`（默认 600 秒，分钟转秒），指纹 `ruleId|clusterId|resourceType|namespace|name`，inmem `inflight` / `recent` map 去重（最多 4096 指纹），超时 2 分钟，`RunBuiltin(ctx, "alert_analysis", buildAlertAnalysisInput(event), "alert", "alert_event:<id>", "")`，成功后 `UpdateWithoutVersion` 回写 `alert_events.ai_summary`；已有 `ai_summary`、事件无效或策略禁用时跳过；空结果记告警日志跳过 | 已实现（重复/恢复事件不触发；`Recover` 当前为空实现） |
 | `rca` | `POST /pixiu/aiops/rca` 解析场景 `rca` 的内置启用智能体后 `Agent.Run(..., {TriggerType:"rca"})` | 已实现 |
 | `change_analysis` | 仅支持通过 `POST /pixiu/aiops/agents/:agentId/run` 手动运行 | 无自动触发 |
 | `capacity` | 仅支持通过 `POST /pixiu/aiops/agents/:agentId/run` 手动运行 | 无自动触发 |
 
-巡检汇总 `extraContext` 格式（`scenario/inspection.go`）：逐集群一行 `- 集群 <name>: 状态=..., 问题总数=..., (critical=, warning=, info=); 主要问题: <severity> <ns>/<name> <Reason>[<Kind>] | ...`（最多列 5 条问题）；确定性诊断失败时该集群行写 `确定性诊断失败`。
+巡检汇总 `extraContext` 格式（`scenario/inspection.go`）：单集群一行 `- 集群 <name>: 状态=..., 问题总数=..., (critical=, warning=, info=); 主要问题: <severity> <ns>/<name> <Reason>[<Kind>] | ...`（最多列 5 条问题）；确定性诊断失败时该行写 `确定性诊断失败`。
 
 ### 6.4 提示词（`pkg/aiops/agent/prompts.go`）
 
@@ -563,7 +564,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 7.3 诊断编排（`pkg/aiops/diagnostic/run.go`）
 
-- `Options{Namespace, Kind, Name, TriggerType, TraceId, UserId}`；`Run(ctx, factory, clusterName, opts)` 流程：
+- `Options{Namespace, Kind, Name, TriggerType, TraceId, UserId, TaskId}`；`Run(ctx, factory, clusterName, opts)` 流程：
   1. `clusterName` 必填（空报错 `cluster is required`）；
   2. `clusteraccess.Resolve` 解析集群并做访问授权；
   3. 默认 `TriggerType = "manual"`；
@@ -573,7 +574,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
   7. 统计各级别数量；生成 Summary：`cluster=<name> total=<n> critical=<c> warning=<w> info=<i>`，随后最多 15 条（`summaryMaxIssues`）`- [<severity>] <Kind> <ns>/<name>: <Reason> (<evidence 截断 200 runes>)`；超出追加 `... and N more issues`；无问题写 `no abnormal resources detected`；采集存在 `CollectionWarnings` 时 Summary 末尾追加 `\ncollection warnings: <warning1>; <warning2>`；
   8. 落库 `aiops_inspection_reports`（`status=succeeded`），随后批量写入 `aiops_diagnostic_issues`：`Kind`、`Namespace`、`Name`、`Reason`、`Severity`、`Message = "<Kind> <ns/name>: <Reason>"`、`Evidence`、`Fingerprint = hex(sha256(Kind|Namespace|Name|Reason)[:16])`（32 位十六进制）。
 - 模块名为 diagnostic，但落库表沿用 `aiops_inspection_reports` / `aiops_diagnostic_issues`（巡检与手动诊断/工具触发共用同一套报告与问题表，以 `trigger_type` 区分 `manual` / `inspection` / `tool`）。
-- 控制器（`pkg/controller/aiops/diagnostic/controller.go`）：`Trigger` 要求 `cluster`，调用 `diagnosticengine.Run`（`TraceId` 取 gin requestid，`UserId` 取当前用户）；`List` 分页、支持 `cluster_name` 过滤，非 root/admin 仅看自己、root/admin 可按 `user_id` 过滤，修改时间倒序；`Get` 返回报告 + 问题，可见性 root/admin 或归属者，否则 404。
+- 控制器（`pkg/controller/aiops/diagnostic/controller.go`）：`Trigger` 要求 `cluster`，调用 `diagnosticengine.Run`（`TraceId` 取 gin requestid，`UserId` 取当前用户）；`List` 分页、支持 `cluster_name` / `task_id` 过滤，非 root/admin 仅看自己、root/admin 可按 `user_id` 过滤，修改时间倒序；`Get` 返回报告 + 问题（巡检任务报告按 `trigger_ref` 匹配对应智能体运行并附带 `agent_run_id` / `agent_status` / `agent_output`），可见性 root/admin 或归属者，否则 404。
+- 实时事件流（`pkg/aiops/runstream`）：按 reportId 缓冲事件（上限 4000 条，超出丢最旧、保留尾部含 `agent_end`），订阅者 channel 缓冲 512 满时丢弃不阻塞执行；`Finish` 关闭订阅者 channel 并 5 分钟后清理（仅当仍 done 且无订阅者）；控制器 `Stream(ctx, reportId, emit)` 先鉴权（同 `Get`）、回放缓冲、再推送实时事件，每 15s 发 `{type:"heartbeat"}`，无活跃/缓冲流（旧报告、进程重启或其它实例）立即返回让前端回退轮询；为单实例内存实现，多实例部署需演进为 DB/Redis 广播。
 
 ### 7.4 Golden Cases（`pkg/aiops/analyzer/golden.go`）
 
@@ -682,9 +684,9 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ## 10. 数据模型
 
-所有模型继承 `pixiu.Model`（含 `Id`、`ResourceVersion`、`GmtCreate`、`GmtModified` 等基础元数据）；各模型文件在 `init()` 中通过 `register(...)` 注册自动迁移；DAO 统一由 `pkg/db/aiops.go` 的 `AiopsInterface` 暴露（`Provider`、`Account`、`Conversation`、`Execution`、`Message`、`MCPServer`、`MCPTool`、`Agent`、`AgentRun`、`AgentStep`、`Approval`、`AlertPolicy`、`InspectionReport`、`DiagnosticIssue`、`RcaReport`、`Quota`）。
+所有模型继承 `pixiu.Model`（含 `Id`、`ResourceVersion`、`GmtCreate`、`GmtModified` 等基础元数据）；各模型文件在 `init()` 中通过 `register(...)` 注册自动迁移；DAO 统一由 `pkg/db/aiops.go` 的 `AiopsInterface` 暴露（`Provider`、`Account`、`Conversation`、`Execution`、`Message`、`MCPServer`、`MCPTool`、`Agent`、`AgentRun`、`AgentStep`、`Approval`、`AlertPolicy`、`InspectionReport`、`DiagnosticIssue`、`InspectionTask`、`RcaReport`、`Quota`）。
 
-共 16 张表，分 6 个模型文件：
+共 17 张表，分 7 个模型文件：
 
 | 表名 | 模型文件 | 关键字段与约束 |
 | --- | --- | --- |
@@ -698,7 +700,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `aiops_agent_steps` | `pkg/db/model/aiops_agent.go` | `run_id`、`trace_id`、`agent_id`、`seq`、`type`、`tool_name`、`tool_call_id`、`arguments`、`output`、`success`、`error_message`、`duration`、`input_tokens`、`output_tokens`、`approval_id`、`status`、`meta` |
 | `aiops_approvals` | `pkg/db/model/aiops_agent.go` | `run_id`、`step_id`、`agent_id`、`trace_id`、`tool_name`、`request_id`、`args`、`args_hash`、`risk`（默认 write）、`status`（默认 pending）、`approver_id`、`approver_name`、`comment`、`token`、`expires_at`、`decided_at`、`consumed_at`、`user_id` |
 | `aiops_alert_policies` | `pkg/db/model/aiops_agent.go` | `enabled`（默认 true）、`cooldown_window`（默认 600 秒）、`token_budget`、`description`（单例策略） |
-| `aiops_inspection_reports` | `pkg/db/model/aiops_analysis.go` | `cluster_id`、`cluster_name`、`namespace`、`kind`、`name`、`trigger_type`（默认 manual）、`status`（默认 succeeded）、`summary`、`issue_count`、`critical_count`、`warning_count`、`info_count`、`error_message`、`duration`、`started_at`、`finished_at`、`trace_id`、`user_id`、`extension` |
+| `aiops_inspection_reports` | `pkg/db/model/aiops_analysis.go` | `cluster_id`、`task_id`（巡检任务 ID，默认 0 表示非任务触发，索引 `idx_aiops_inspection_reports_task_id`）、`cluster_name`、`namespace`、`kind`、`name`、`trigger_type`（默认 manual）、`status`（默认 succeeded）、`summary`、`issue_count`、`critical_count`、`warning_count`、`info_count`、`error_message`、`duration`、`started_at`、`finished_at`、`trace_id`、`user_id`、`extension` |
+| `aiops_inspection_tasks` | `pkg/db/model/aiops_inspection.go` | `name`、`user_id`（索引）、`user_name`、`cluster_id`（索引）、`cluster_name`（索引）、`daily_time`（varchar(5)，默认 `02:00`）、`enabled`（创建接口默认 true，索引）、`last_run_at`；接口返回附带计算字段 `last_risk_level`（`critical` / `warning` / `info` / `healthy` / `failed` / 空，由最新诊断报告分级计数归纳的风险等级，不落库） |
 | `aiops_diagnostic_issues` | `pkg/db/model/aiops_analysis.go` | `report_id`、`cluster_id`、`cluster_name`、`kind`、`namespace`、`name`、`reason`、`severity`（默认 warning）、`message`、`evidence`、`fingerprint`（索引 `idx_aiops_diagnostic_issues_fingerprint`） |
 | `aiops_mcp_servers` | `pkg/db/model/aiops_mcp.go` | `name`（唯一 `uk_aiops_mcp_servers_name`）、`description`、`transport`、`endpoint`、`auth_type`（默认 none）、`credential`（text，加密存储，`json:"-"`）、`enabled`（默认 true）、`tool_filter`、`status`（默认 pending）、`error_message`、`last_sync_at`；注释明确仅 sse / streamable_http，有意排除 stdio |
 | `aiops_mcp_tools` | `pkg/db/model/aiops_mcp.go` | `server_id`、`name`（唯一 `uk_aiops_mcp_tools_server_name`）、`description`、`input_schema`（longtext）、`risk`（默认 read）、`enabled`（默认 true）、`last_seen` |
@@ -788,8 +791,15 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/pixiu/aiops/diagnostics` | 触发确定性诊断（body：`cluster` 必填，`namespace` / `kind` / `name` 可选）；失败时若已生成失败报告仍返回 `Result` 并置失败 |
-| GET | `/pixiu/aiops/diagnostics` | 报告列表（分页、`cluster_name` 过滤；非 root/admin 仅自己；root/admin 支持 `user_id` 过滤） |
-| GET | `/pixiu/aiops/diagnostics/:reportId` | 报告详情（含 issues） |
+| GET | `/pixiu/aiops/diagnostics` | 报告列表（分页、`cluster_name` / `task_id` 过滤（`task_id=0` 或未传不过滤）；非 root/admin 仅自己；root/admin 支持 `user_id` 过滤） |
+| GET | `/pixiu/aiops/diagnostics/:reportId` | 报告详情（含 issues；报告含 `task_id` 关联巡检任务，0 表示非任务触发）；巡检任务报告会附带匹配的巡检智能体运行结论 `agent_run_id` / `agent_status` / `agent_output`（按 `trigger_ref=report.trace_id` + 场景 `inspection` + 开始时间最接近报告结束时间匹配，查询失败仅告警不影响详情） |
+| GET | `/pixiu/aiops/diagnostics/:reportId/stream` | SSE 订阅巡检执行实时事件（权限同报告详情，越权 404）；先回放该 reportId 已缓冲事件再持续推送直至执行结束，15s 发送 `heartbeat`；无活跃/缓冲流立即返回（前端回退 2s 轮询）；事件类型同 `AiopsStreamEvent`（plan / agent_start / status / delta / tool_start / tool_result / approval_required / reflect / agent_end / error） |
+| POST | `/pixiu/aiops/inspection-tasks` | 创建巡检任务（body：`name` 必填，`cluster` 必填且需 `clusteraccess.Authorize` 校验存在与访问权限，`daily_time` 必填 `HH:MM`，`enabled` 可选默认 true）；归属当前用户 |
+| GET | `/pixiu/aiops/inspection-tasks` | 巡检任务列表（分页、`cluster_name` / `enabled` 过滤；root/admin 可见全部，普通用户仅自己；每行含计算字段 `last_risk_level`：`critical` / `warning` / `info` / `healthy` / `failed` / 空） |
+| GET | `/pixiu/aiops/inspection-tasks/:taskId` | 巡检任务详情（root/admin 或归属者，越权 404；含 `last_risk_level`） |
+| PUT | `/pixiu/aiops/inspection-tasks/:taskId` | 更新巡检任务（同创建校验；可更新 name / cluster / daily_time / enabled；root/admin 或归属者；返回体含 `last_risk_level`） |
+| DELETE | `/pixiu/aiops/inspection-tasks/:taskId` | 删除巡检任务（root/admin 或归属者） |
+| POST | `/pixiu/aiops/inspection-tasks/:taskId/run` | 立即执行巡检任务（root/admin 或归属者，越权 404；忽略 `enabled`；同步更新 `last_run_at` 后异步执行 `RunTask`，同一任务手动执行进行中再次触发返回 409；报告/运行记录按 inspection 链路落库） |
 | POST | `/pixiu/aiops/rca` | 执行根因分析（body：`cluster` 必填，`problem` / `alert_event_id` / `run_id` 至少一项，`account_id` 可选）；失败时若已生成失败报告返回 `Result` 并置失败 |
 | GET | `/pixiu/aiops/rca` | 报告列表（分页、`cluster_name`、`run_status` 过滤；非 root/admin 仅自己；root/admin 支持 `user_id` 过滤） |
 | GET | `/pixiu/aiops/rca/:reportId` | 报告详情（含 conclusion / root_cause / evidence_chain / timeline / confidence） |
@@ -814,6 +824,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `/aiops/mcp-servers` | `AiMcpServers` | `aiops-mcp-servers/` | MCP 服务 | CRUD（`StandardFormDialog` 标准模板）、同步、工具抽屉（标准小表格）、删除确认、`StatusText`、状态筛选默认「全部状态」 |
 | `/aiops/approvals` | `AiApprovals` | `aiops-approvals/` | 审批中心 | 审批列表、通过/拒绝（`StandardFormDialog` 填意见）、`StatusText` |
 | `/aiops/diagnostics` | `AiDiagnostics` | `aiops-diagnostics/` | 智能诊断 | `isHide: true`；触发弹窗（cluster/namespace/kind/name）、报告列表、详情抽屉（summary + issues）、`StatusText` |
+| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 智能巡检 | 菜单标题「智能巡检」（页面内操作/弹窗仍用「巡检任务」语义；路由/菜单码不变）；菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选；最近巡检状态列 `last_risk_level`：高风险/需关注/基本健康/健康/执行失败/未执行）、立即执行（确认后 `POST /inspection-tasks/:taskId/run`）、「巡检结果」抽屉（按 `task_id` 拉取该任务执行记录并复用诊断报告详情，可切换历史执行记录；总览=健康等级 + 严重度统计格筛选 + 执行信息/执行记录切换，巡检结论=生成中订阅 SSE 实时过程时间线 + delta 逐字 Markdown（`agent_output` 落库后收口），异常明细=类型 chips 筛选 + 搜索 + 问题卡片，全卡片直角 + 暗色主题适配）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
 | `/aiops/rca` | `AiRca` | `aiops-rca/` | 根因分析 | `isHide: true`；发起分析弹窗、报告列表、详情（conclusion / root_cause / evidence_chain / timeline / confidence）、`StatusText` |
 
 空态统一使用 `ClusterTableEmpty`；状态展示统一 `StatusText`。
@@ -822,7 +833,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/api/aiops.ts` | `BASE = "/pixiu/aiops"`；MCP Server CRUD / 同步 / 工具列表；智能体 CRUD / 运行列表 / 运行详情 / 运行 / `runAgentStream`（fetch SSE 解析 `data:` 块，遇 `error` 抛出，遇 `agent_end` 解析；分页响应 `{page,limit,total,items}` 映射 `{records,current,size,total}`，校验信封 `code === 200`）；审批列表/通过/拒绝；诊断触发/列表/详情；RCA 执行/列表/详情 |
+| `src/api/aiops.ts` | `BASE = "/pixiu/aiops"`；MCP Server CRUD / 同步 / 工具列表；智能体 CRUD / 运行列表 / 运行详情 / 运行 / `runAgentStream`（fetch SSE 解析 `data:` 块，遇 `error` 抛出，遇 `agent_end` 解析；分页响应 `{page,limit,total,items}` 映射 `{records,current,size,total}`，校验信封 `code === 200`）；审批列表/通过/拒绝；诊断触发/列表/详情/`streamDiagnosticReport`（fetch SSE GET `/diagnostics/:reportId/stream`，解析 `data:` 事件并把 `heartbeat` 忽略）；巡检任务 CRUD/列表/详情/立即执行（`POST /inspection-tasks/:taskId/run`）；RCA 执行/列表/详情 |
 | `src/api/aiops-chat.ts` | `respondAiopsStream`（fetch SSE POST `/pixiu/aiops/chat/stream`，`complete` 解析、`error` 拒绝）；会话接口 `getAiopsConversation`（`id || 'current'`）、`selectAiopsConversation`（`PUT /conversations/current`）、`listAiopsConversations`、`deleteAiopsConversation`、`updateAiopsConversationTitle`、`listAiopsExecutions`；`AiopsStreamEventType` 联合类型包含 `status/delta/tool_start/tool_result/complete/error/plan/agent_start/agent_end/reflect/handoff/approval_required` |
 | `src/api/aiops-account.ts` | 模型供应商与账号的 CRUD 封装（`/pixiu/aiops/providers`、`/pixiu/aiops/accounts`）与字段映射 |
 | `src/utils/aiops-markdown.ts` + `.spec.ts` | 轻量 Markdown 渲染（标题/列表/强调/行内代码/代码块），转义原始 HTML，拒绝 `javascript:` 链接 |
@@ -856,8 +867,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 - 认证：AIOps 全部路由挂载于平台全局中间件之后，默认要求 JWT；`/pixiu/aiops/*` 与 `/pixiu/mcp/*` 不在匿名白名单中，AK/SK 也允许调用（AK/SK 仅禁止 `/pixiu/api-keys` 与 `/pixiu/auth/` 前缀，校验签名、时钟偏移（默认 300s）、nonce 防重放、body 摘要，写入用户上下文并刷新最近使用时间）。
 - 工具授权：`DefaultAuthorizer` 要求上下文有用户；`risk=write` 仅 root/admin；`SchemasFor` 对普通用户隐藏写工具；MCP 协议 `tools/list` 通过 `WithToolFilter` 按调用者过滤，`tools/call` 在 `Registry.Execute` 二次授权。
 - 管理动作：审批通过/拒绝（`CheckAdmin`）；外部 MCP Server 创建/更新/删除/同步（`CheckAdmin`）；provider 删除（`CheckRoot`）；内置 provider / 内置智能体禁止修改（403）。
-- 资源归属：会话、智能体、运行记录、诊断报告、RCA 报告均有归属校验（root 或 root/admin 的绕过语义因接口而异，见第 3/6/7/8 节）；账号 `Get`/`Update` 严格归属（root 不绕过）、`/chat/stream` 账号严格归属；智能体非 root 只能绑定自己的模型账号（403）。
-- 集群访问：诊断/巡检/工具均经 `clusteraccess.Resolve/Authorize` 或 `CheckResourceAccess` / `AuthorizedResourceIDs` 收敛到当前用户可访问集群。
+- 资源归属：会话、智能体、运行记录、诊断报告、巡检任务、RCA 报告均有归属校验（root 或 root/admin 的绕过语义因接口而异，见第 3/6/7/8 节；巡检任务为 root/admin 全量、普通用户仅自己，手动立即执行同权限）；账号 `Get`/`Update` 严格归属（root 不绕过）、`/chat/stream` 账号严格归属；智能体非 root 只能绑定自己的模型账号（403）。
+- 集群访问：诊断/巡检/工具/巡检任务创建与修改均经 `clusteraccess.Resolve/Authorize` 或 `CheckResourceAccess` / `AuthorizedResourceIDs` 收敛到当前用户可访问集群；巡检任务创建/更新时对目标集群执行 `clusteraccess.Authorize`（含 kubeconfig 权限），任务调度与手动立即执行时再以任务归属用户上下文重新校验集群权限。巡检任务菜单码 `aiops.inspectionTasks`（`pkg/rbac/menu/catalog.go`，RequiredAPIs `GET:/pixiu/aiops/inspection-tasks`）。
 
 ### 13.2 凭证与敏感数据
 
@@ -908,8 +919,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
    - `agentctrl.New(cfg, f, rt)` → 用 `db.WithDBContext(context.Background())` 执行 `EnsureBuiltin` 幂等种子；
    - 构造各子控制器（provider / account / conversation / approval / diagnostic / rca 等），控制器持有 `&http.Client{Timeout: 60s}`。
 3. 告警分析器注册：`engine.RegisterEventAnalyzer(scenario.NewAlertAnalyzer(o.Controller.Aiops().Agent(), o.Factory))`（`pkg/controller/alert/engine/analyzer.go` 全局注册表；`trigger.go` 在新事件产生后异步通知，2 分钟超时 + recover）。
-4. 巡检定时任务注册：jobs 列表追加 `jobmanager.NewInspectionAgentJob("", scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).Run)`；空 cron 回落到 `defaultInspectionSchedule = "0 2 * * *"`；任务名 `aiops-inspection-agent`，日志级别 `AccessLogInfo`，每次执行生成 `triggerRef = "inspection:" + now.Format("2006-01-02")`。
-5. 路由：`api/server/router/router.go` 安装全局中间件后注册 `aiops.NewRouter` 等全部路由；`aiops.NewRouter` 内部依次初始化 provider/account/conversation/respond，然后 `initMCPRoutes`、`initAgentRoutes`、`initDiagnosticRoutes`、`initRcaRoutes`（均使用 `apiregistry.Group{Name: "AI运维"}`）。
+4. 巡检任务调度注册：jobs 列表追加 `jobmanager.NewInspectionTaskJob(o.Factory, scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).RunTask)`；任务名 `aiops-inspection-task-scheduler`，cron `* * * * *`（每分钟扫描 `aiops_inspection_tasks` 中启用的任务，按 `daily_time == 当前 HH:MM` 且当日未执行触发，服务器本地时区），日志级别 `AccessLogInfo`。
+5. 路由：`api/server/router/router.go` 安装全局中间件后注册 `aiops.NewRouter` 等全部路由；`aiops.NewRouter` 内部依次初始化 provider/account/conversation/respond，然后 `initMCPRoutes`、`initAgentRoutes`、`initDiagnosticRoutes`、`initInspectionTaskRoutes`、`initRcaRoutes`（均使用 `apiregistry.Group{Name: "AI运维"}`）。
 
 ---
 
@@ -921,7 +932,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | Agent Runtime ReAct 循环与运行/步骤持久化 | 已实现：`pkg/aiops/agent/runtime.go`，plan/llm/tool/reflect/approval 步骤与 SSE 事件 | 已实现 |
 | 内置智能体体系（场景、白名单、审批策略、版本、乐观锁） | 已实现：6 个内置种子 + 自定义 CRUD，`EnsureBuiltin` 幂等 | 已实现 |
 | 确定性诊断引擎（分析器 + 报告/issues） | 已实现：13 个分析器；表名沿用 `aiops_inspection_reports` / `aiops_diagnostic_issues` | 已实现（表名调整） |
-| 每日巡检定时触发 + 告警事件分析触发 | 已实现：cron `aiops-inspection-agent`（`0 2 * * *`）与 `RegisterEventAnalyzer` 钩子（冷却 600 秒） | 已实现 |
+| 每日巡检定时触发 + 告警事件分析触发 | 已实现：巡检任务表 `aiops_inspection_tasks` + 调度 job `aiops-inspection-task-scheduler`（`* * * * *` 扫描到期任务，单集群/每日 HH:MM）与 `RegisterEventAnalyzer` 钩子（冷却 600 秒） | 已实现 |
 | 根因分析（RCA）流程与证据链/时间线 | 已实现：内置 `rca` 智能体 + JSON 容错解析 + 工具证据/兜底时间线 + `aiops_rca_reports` | 已实现 |
 | 审批门（Human-in-the-loop） | 已实现：策略字段、审批步骤、轮询等待、锁定校验、token 消费、审批中心 API | 已实现（内置工具全只读，写审批路径暂无内置触发源） |
 | 工具输出护栏 | 已实现：`aiops_guard` 默认开，Redact/Neutralize/WrapUntrusted/ContainsInjection | 已实现 |
@@ -956,14 +967,14 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 16.1 已确认的核对项
 
-- 路由：逐文件核对 `api/server/router/aiops/` 下 10 个文件（含 `aiops.go` 入口与 `sse.go`），共 49 条路由（含 6 条 `Persist=false` 的 MCP 协议透传路由 + 1 条持久化 `/pixiu/mcp/tools`、providers 5、accounts 5、conversations 7、respond 1、agents 7、runs 1、approvals 3、mcp-servers 7、diagnostics 3、rca 3）。
+- 路由：逐文件核对 `api/server/router/aiops/` 下 11 个文件（含 `aiops.go` 入口与 `sse.go`），共 56 条路由（含 6 条 `Persist=false` 的 MCP 协议透传路由 + 1 条持久化 `/pixiu/mcp/tools`、providers 5、accounts 5、conversations 7、respond 1、agents 7、runs 1、approvals 3、mcp-servers 7、diagnostics 4、inspection-tasks 6、rca 3）。
 - 工具：`pkg/aiops/mcp/builtin.go` 逐一核对 9 个工具名与 `query_logs` 占位实现；Registry 常量 `DefaultTimeout=30s`、`MaxOutputRunes=4000`；对外 MCP Server 名称 `pixiu-aiops` / `1.0.0`、仅 tools 能力、StreamableHTTP + SSE。
-- 数据模型：逐字段核对 `pkg/db/model/aiops*.go` 共 16 张表（providers、accounts、conversations、messages、executions、agents、agent_runs、agent_steps、approvals、alert_policies、inspection_reports、diagnostic_issues、mcp_servers、mcp_tools、quotas、rca_reports）及 `pkg/db/aiops.go` 的 16 个 DAO 访问器。
+- 数据模型：逐字段核对 `pkg/db/model/aiops*.go` 共 17 张表（providers、accounts、conversations、messages、executions、agents、agent_runs、agent_steps、approvals、alert_policies、inspection_reports、diagnostic_issues、inspection_tasks、mcp_servers、mcp_tools、quotas、rca_reports）及 `pkg/db/aiops.go` 的 17 个 DAO 访问器。
 - 智能体种子：核对 `EnsureBuiltin` 中 6 个内置智能体的名称、场景、白名单、triggers、审批策略与 memory_scope。
 - 分析器：核对 13 个分析器规则与 reason、golden cases 13 个用例名。
-- 触发：核对巡检默认 cron `0 2 * * *`、任务名 `aiops-inspection-agent`、prompt 文案、告警分析器冷却 600 秒/超时 2 分钟/指纹格式、告警引擎 `notifyEventAnalyzers` 仅在新建事件触发。
+- 触发：核对巡检任务调度 cron `* * * * *`、任务名 `aiops-inspection-task-scheduler`、prompt 文案、告警分析器冷却 600 秒/超时 2 分钟/指纹格式、告警引擎 `notifyEventAnalyzers` 仅在新建事件触发。
 - Runtime：核对 ReAct 流程、审批门常量与轮询（400ms / 10m）、事件类型、guard 默认开启与 `aiops_guard` 配置语义、配额/预算检查点。
-- 前端：核对路由 7 页面、API 封装、浮窗事件处理、Markdown 工具与 3 个 spec 文件存在性。
+- 前端：核对路由 8 页面、API 封装、浮窗事件处理、Markdown 工具与 3 个 spec 文件存在性。
 
 ### 16.2 既有测试现状
 
@@ -979,7 +990,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 - LLM：2026-12-16 曾在本地环境用 DeepSeek（`openai_chat`）验证过对话流与 `list_clusters` 工具调用链路；`openai_responses`、`anthropic` 协议报文映射、重试边界、工具审批等仍未真机验证。
 - 外部 MCP：2026-12-16 曾在本地环境用公共 DeepWiki MCP（`streamable_http`，无认证）验证过创建/同步/注册 `mcp_deepwiki_*` 三个只读工具；`sse` 传输、Bearer 凭证解密与写工具审批链路仍未真机验证。
-- 未执行 MySQL 自动迁移验证 16 张表与新索引（含旧库升级/字段兼容）。
+- 未执行 MySQL 自动迁移验证 17 张表与新索引（含旧库升级/字段兼容）。
 - 未验证审批并发时序（审批过期、乐观锁冲突、重启后 pending 审批清理、`Consume` 幂等）。
 - 未验证前端 SSE 解析、长会话渲染、执行记录分页与浮窗交互（仅存在 3 个单测文件，且未运行）。
 - `guard` 脱敏规则存在误报/漏报可能，且 `ContainsInjection` 不阻断，需要真实样本回归。

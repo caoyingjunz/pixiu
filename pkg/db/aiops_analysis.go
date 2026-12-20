@@ -67,6 +67,15 @@ func WithAiopsReportClusterName(clusterName string) Options {
 	}
 }
 
+func WithAiopsReportTaskId(taskId int64) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if taskId == 0 {
+			return tx
+		}
+		return tx.Where("task_id = ?", taskId)
+	}
+}
+
 func WithAiopsRunScenario(scenario string) Options {
 	return func(tx *gorm.DB) *gorm.DB {
 		if scenario == "" {

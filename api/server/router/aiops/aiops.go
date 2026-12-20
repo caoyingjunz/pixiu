@@ -44,5 +44,6 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 	r.initMCPRoutes(ginEngine)
 	r.initAgentRoutes(ginEngine)
 	r.initDiagnosticRoutes(ginEngine)
+	r.initInspectionTaskRoutes(ginEngine)
 	r.initRcaRoutes(ginEngine)
 }
