@@ -71,7 +71,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	}
 	agentObj := c.resolveAssistantAgent(ctx)
 
-	// 会话历史从 messages 表按 conversation_id 重建，不再依赖 conversations.history blob。
+	// 会话历史从 messages 表按 conversation_id 重建
 	historyMsgs, err := history.LoadConversationMessages(ctx, c.factory, conversationID)
 	if err != nil {
 		klog.Warningf("failed to load conversation(%d) messages for history: %v", conversationID, err)
