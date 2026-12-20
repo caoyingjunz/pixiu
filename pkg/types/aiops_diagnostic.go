@@ -30,6 +30,7 @@ type AiopsDiagnosticReport struct {
 	TimeMeta  `json:",inline"`
 
 	ClusterId     int64      `json:"cluster_id"`
+	TaskId        int64      `json:"task_id"`
 	ClusterName   string     `json:"cluster_name"`
 	Namespace     string     `json:"namespace"`
 	Kind          string     `json:"kind"`

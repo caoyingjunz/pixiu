@@ -185,6 +185,7 @@ func reportToType(object *model.AiopsInspectionReport) *types.AiopsDiagnosticRep
 			GmtModified: object.GmtModified,
 		},
 		ClusterId:     object.ClusterId,
+		TaskId:        object.TaskId,
 		ClusterName:   object.ClusterName,
 		Namespace:     object.Namespace,
 		Kind:          object.Kind,

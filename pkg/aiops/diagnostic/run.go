@@ -43,6 +43,7 @@ type Options struct {
 	TriggerType string
 	TraceId     string
 	UserId      int64
+	TaskId      int64
 }
 
 // Run executes deterministic diagnostics against the named cluster and stores
@@ -73,6 +74,7 @@ func Run(
 		finishedAt := time.Now()
 		failed := &model.AiopsInspectionReport{
 			ClusterId:    clusterObj.Id,
+			TaskId:       opts.TaskId,
 			ClusterName:  clusterObj.Name,
 			Namespace:    strings.TrimSpace(opts.Namespace),
 			Kind:         strings.TrimSpace(opts.Kind),
@@ -99,6 +101,7 @@ func Run(
 	critical, warning, info := countSeverities(issues)
 	report := &model.AiopsInspectionReport{
 		ClusterId:     clusterObj.Id,
+		TaskId:        opts.TaskId,
 		ClusterName:   clusterObj.Name,
 		Namespace:     strings.TrimSpace(opts.Namespace),
 		Kind:          strings.TrimSpace(opts.Kind),
