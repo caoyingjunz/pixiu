@@ -99,6 +99,10 @@ func Run(
 
 	finishedAt := time.Now()
 	critical, warning, info := countSeverities(issues)
+	summary := buildSummary(clusterObj.Name, issues, critical, warning, info)
+	if len(snapshot.CollectionWarnings) > 0 {
+		summary += "\ncollection warnings: " + strings.Join(snapshot.CollectionWarnings, "; ")
+	}
 	report := &model.AiopsInspectionReport{
 		ClusterId:     clusterObj.Id,
 		TaskId:        opts.TaskId,
@@ -108,7 +112,7 @@ func Run(
 		Name:          strings.TrimSpace(opts.Name),
 		TriggerType:   triggerType,
 		Status:        model.DiagnosticStatusSucceeded,
-		Summary:       buildSummary(clusterObj.Name, issues, critical, warning, info),
+		Summary:       summary,
 		IssueCount:    len(issues),
 		CriticalCount: critical,
 		WarningCount:  warning,
