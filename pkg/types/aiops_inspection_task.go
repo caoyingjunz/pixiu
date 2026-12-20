@@ -22,14 +22,15 @@ type AiopsInspectionTask struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`
 
-	Name        string     `json:"name"`
-	UserId      int64      `json:"user_id"`
-	UserName    string     `json:"user_name"`
-	ClusterId   int64      `json:"cluster_id"`
-	ClusterName string     `json:"cluster_name"`
-	DailyTime   string     `json:"daily_time"`
-	Enabled     bool       `json:"enabled"`
-	LastRunAt   *time.Time `json:"last_run_at"`
+	Name          string     `json:"name"`
+	UserId        int64      `json:"user_id"`
+	UserName      string     `json:"user_name"`
+	ClusterId     int64      `json:"cluster_id"`
+	ClusterName   string     `json:"cluster_name"`
+	DailyTime     string     `json:"daily_time"`
+	Enabled       bool       `json:"enabled"`
+	LastRunAt     *time.Time `json:"last_run_at"`
+	LastRunStatus string     `json:"last_run_status"`
 }
 
 type CreateAiopsInspectionTaskRequest struct {
