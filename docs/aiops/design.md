@@ -239,7 +239,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 - 代码：`pkg/controller/aiops/conversation/conversation.go`、`pkg/controller/aiops/respond.go`；表 `conversations` / `messages`；历史重建公共包 `pkg/controller/aiops/history`；类型 `types.Conversation`。
 - 字段（`conversations`）：`user_id`、`provider_id`、`provider`（名称快照）、`model`、`title`、`previous_response_id`、`is_current`（**已移除 `history` longtext 字段**）。
-- 会话历史的唯一权威来源是 `messages` 表：一轮对话一条记录（`input_text` / `output_text` / `conversation_id` / `success`）。`respond.Stream` 与 `Agent.Run` 在执行前通过 `history.LoadRecentMessages` 按 `conversation_id` 取该会话的全部消息，再由 `history.MessagesToChatMessages` 转为协议无关的 LLM 上下文消息；`success=false` 的轮次整轮跳过。不设轮数 / 字符数上限（由调用方与模型上下文窗口自行约束）。
+- 会话历史的唯一权威来源是 `messages` 表：一轮对话一条记录（`input_text` / `output_text` / `conversation_id` / `success`）。`respond.Stream` 与 `Agent.Run` 在执行前通过 `history.LoadConversationMessages` 按 `conversation_id` 取该会话的全部消息，再由 `history.MessagesToChatMessages` 转为协议无关的 LLM 上下文消息；`success=false` 的轮次整轮跳过。不设轮数 / 字符数上限（由调用方与模型上下文窗口自行约束）。
 - 前端会话详情的 `history` 字段不再落库存储，而是在 `Get` / `GetCurrent` 时由 `history.MessagesToHistoryJSON` 从 messages 实时组装，格式与旧 blob 兼容，前端解析逻辑不变：
 
 ```json

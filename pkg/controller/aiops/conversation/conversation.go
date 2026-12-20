@@ -132,7 +132,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.Conversation, er
 // fillHistory 从 messages 表实时组装会话详情的 history 字段，供前端渲染对话记录。
 // 列表接口不调用此方法，避免 N+1 查询；详情/当前会话才需要完整历史。
 func (c *controller) fillHistory(ctx context.Context, result *types.Conversation, conversationID int64) {
-	msgs, err := conversationhistory.LoadRecentMessages(ctx, c.factory, conversationID)
+	msgs, err := conversationhistory.LoadConversationMessages(ctx, c.factory, conversationID)
 	if err != nil {
 		klog.Warningf("failed to load conversation(%d) messages for detail: %v", conversationID, err)
 		return

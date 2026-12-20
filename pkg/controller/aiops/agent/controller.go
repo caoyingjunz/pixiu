@@ -342,7 +342,7 @@ func (c *controller) Run(
 			return nil, apierrors.NewError(fmt.Errorf("ai conversation not found"), http.StatusNotFound)
 		}
 		// 会话历史从 messages 表按 conversation_id 重建，不再依赖 conversations.history blob。
-		historyMsgs, loadErr := conversationhistory.LoadRecentMessages(ctx, c.factory, req.ConversationId)
+		historyMsgs, loadErr := conversationhistory.LoadConversationMessages(ctx, c.factory, req.ConversationId)
 		if loadErr != nil {
 			klog.Warningf("failed to load conversation(%d) messages for history: %v", req.ConversationId, loadErr)
 		}

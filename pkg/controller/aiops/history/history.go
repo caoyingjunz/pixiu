@@ -39,24 +39,16 @@ type turn struct {
 	text string
 }
 
-// LoadRecentMessages 按 conversation_id 从 messages 表读取全部消息，按 id 升序返回。
+// LoadConversationMessages 按 conversation_id 从 messages 表读取全部消息，按 id 升序返回。
 // 返回顺序与对话时间顺序一致，供后续转换为上下文 / 展示格式。
-func LoadRecentMessages(ctx context.Context, factory db.ShareDaoFactory, conversationID int64) ([]model.Message, error) {
+func LoadConversationMessages(ctx context.Context, factory db.ShareDaoFactory, conversationID int64) ([]model.Message, error) {
 	if conversationID == 0 {
 		return nil, nil
 	}
-	msgs, err := factory.Aiops().Message().List(ctx,
+	return factory.Aiops().Message().List(ctx,
 		db.WithConversationId(conversationID),
-		db.WithOrderByDesc(),
+		db.WithOrderByASC(),
 	)
-	if err != nil {
-		return nil, err
-	}
-	// List 按 id 倒序返回，反转为时间正序。
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
-	}
-	return msgs, nil
 }
 
 // normalizeTurns 把消息记录归一化为有序对话轮次，剥离包装提示词。
