@@ -17,7 +17,17 @@ limitations under the License.
 package analyzer
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"time"
+
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,6 +60,29 @@ type GoldenResult struct {
 }
 
 func int32Ptr(v int32) *int32 { return &v }
+
+// selfSignedCertPEM builds a self-signed ECDSA P-256 certificate for golden
+// fixtures. It panics on failure so fixture construction stays terse.
+func selfSignedCertPEM(notBefore, notAfter time.Time) []byte {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "golden.example.com"},
+		DNSNames:     []string{"golden.example.com"},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		panic(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
 
 // GoldenCases returns the built-in deterministic analyzer eval cases. They
 // never call an LLM and can be run in CI or a temp unit test.
@@ -232,6 +265,218 @@ func GoldenCases() []GoldenCase {
 				{Kind: "Ingress", Namespace: "default", Name: "web-ingress", Reason: "IngressBackendNotFound", Severity: SeverityWarning},
 				{Kind: "Ingress", Namespace: "default", Name: "web-ingress", Reason: "IngressTLSSecretNotFound", Severity: SeverityWarning},
 				{Kind: "PVC", Namespace: "default", Name: "data-pvc", Reason: "PVCPending", Severity: SeverityWarning},
+			},
+		},
+		{
+			Name: "healthy-empty-snapshot",
+			Snapshot: Snapshot{
+				Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			},
+			Expect: []GoldenExpectation{},
+		},
+		{
+			Name: "statefulset-daemonset-critical",
+			Snapshot: Snapshot{
+				StatefulSets: []appsv1.StatefulSet{
+					{
+						ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "db-0", Generation: 1},
+						Spec:       appsv1.StatefulSetSpec{Replicas: int32Ptr(2)},
+						Status: appsv1.StatefulSetStatus{
+							ObservedGeneration: 1,
+							ReadyReplicas:      0,
+							UpdatedReplicas:    0,
+							CurrentRevision:    "rev-1",
+							UpdateRevision:     "rev-1",
+						},
+					},
+				},
+				DaemonSets: []appsv1.DaemonSet{
+					{
+						ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "calico-node", Generation: 1},
+						Status: appsv1.DaemonSetStatus{
+							ObservedGeneration:     1,
+							DesiredNumberScheduled: 4,
+							NumberReady:            0,
+							UpdatedNumberScheduled: 0,
+						},
+					},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "StatefulSet", Namespace: "default", Name: "db-0", Reason: "StatefulSetReplicasNotReady", Severity: SeverityCritical},
+				{Kind: "DaemonSet", Namespace: "kube-system", Name: "calico-node", Reason: "DaemonSetReplicasNotReady", Severity: SeverityCritical},
+			},
+		},
+		{
+			Name: "workload-rollout-stalled",
+			Snapshot: Snapshot{
+				StatefulSets: []appsv1.StatefulSet{
+					{
+						ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "db-2", Generation: 2},
+						Spec:       appsv1.StatefulSetSpec{Replicas: int32Ptr(2)},
+						Status: appsv1.StatefulSetStatus{
+							ObservedGeneration: 2,
+							ReadyReplicas:      2,
+							UpdatedReplicas:    1,
+							CurrentRevision:    "rev-1",
+							UpdateRevision:     "rev-2",
+						},
+					},
+				},
+				DaemonSets: []appsv1.DaemonSet{
+					{
+						ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "agent-ds", Generation: 1},
+						Status: appsv1.DaemonSetStatus{
+							ObservedGeneration:     1,
+							DesiredNumberScheduled: 3,
+							NumberReady:            3,
+							UpdatedNumberScheduled: 2,
+						},
+					},
+					{
+						ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "edge-ds", Generation: 1},
+						Status: appsv1.DaemonSetStatus{
+							ObservedGeneration:     1,
+							DesiredNumberScheduled: 2,
+							NumberReady:            2,
+							UpdatedNumberScheduled: 2,
+							NumberMisscheduled:     1,
+						},
+					},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "StatefulSet", Namespace: "default", Name: "db-2", Reason: "StatefulSetUpdateStalled", Severity: SeverityWarning},
+				{Kind: "DaemonSet", Namespace: "kube-system", Name: "agent-ds", Reason: "DaemonSetUpdateStalled", Severity: SeverityWarning},
+				{Kind: "DaemonSet", Namespace: "kube-system", Name: "edge-ds", Reason: "DaemonSetMisscheduled", Severity: SeverityWarning},
+			},
+		},
+		{
+			Name: "node-version-skew-tie",
+			Snapshot: Snapshot{
+				Nodes: []corev1.Node{
+					{ObjectMeta: objectMeta("", "node-old"), Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.2.0"}}},
+					{ObjectMeta: objectMeta("", "node-new"), Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.9.0"}}},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "Node", Name: "node-old", Reason: "KubeletVersionSkew", Severity: SeverityWarning},
+			},
+		},
+		{
+			Name: "ingress-cert-thresholds",
+			Snapshot: func() Snapshot {
+				now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+				notBefore := now.Add(-365 * 24 * time.Hour)
+				rule := func(host string) []networkingv1.IngressRule {
+					return []networkingv1.IngressRule{
+						{
+							Host: host,
+							IngressRuleValue: networkingv1.IngressRuleValue{
+								HTTP: &networkingv1.HTTPIngressRuleValue{
+									Paths: []networkingv1.HTTPIngressPath{
+										{
+											Path:     "/",
+											PathType: &pathTypePrefix,
+											Backend: networkingv1.IngressBackend{
+												Service: &networkingv1.IngressServiceBackend{Name: "web-svc"},
+											},
+										},
+									},
+								},
+							},
+						},
+					}
+				}
+				return Snapshot{
+					Now: now,
+					Services: []corev1.Service{
+						{ObjectMeta: objectMeta("default", "web-svc")},
+					},
+					Ingresses: []networkingv1.Ingress{
+						{
+							ObjectMeta: objectMeta("default", "web-ingress"),
+							Spec: networkingv1.IngressSpec{
+								Rules: rule("app.example.com"),
+								TLS: []networkingv1.IngressTLS{
+									{SecretName: "tls-ok-120d"},
+									{SecretName: "tls-ok-30d12h"},
+									{SecretName: "tls-warn-10d"},
+									{SecretName: "tls-warn-7d12h"},
+									{SecretName: "tls-critical-7d"},
+									{SecretName: "tls-expired-1h"},
+								},
+							},
+						},
+						{
+							ObjectMeta: objectMeta("default", "other-ingress"),
+							Spec: networkingv1.IngressSpec{
+								Rules: rule("other.example.com"),
+								TLS: []networkingv1.IngressTLS{
+									{SecretName: "tls-critical-7d"},
+								},
+							},
+						},
+					},
+					IngressTLSCerts: map[string][]byte{
+						"default/tls-ok-120d":     selfSignedCertPEM(notBefore, now.Add(120*24*time.Hour)),
+						"default/tls-ok-30d12h":   selfSignedCertPEM(notBefore, now.Add(30*24*time.Hour+12*time.Hour)),
+						"default/tls-warn-10d":    selfSignedCertPEM(notBefore, now.Add(10*24*time.Hour)),
+						"default/tls-warn-7d12h":  selfSignedCertPEM(notBefore, now.Add(7*24*time.Hour+12*time.Hour)),
+						"default/tls-critical-7d": selfSignedCertPEM(notBefore, now.Add(7*24*time.Hour)),
+						"default/tls-expired-1h":  selfSignedCertPEM(notBefore, now.Add(-1*time.Hour)),
+					},
+				}
+			}(),
+			Expect: []GoldenExpectation{
+				{Kind: "Secret", Namespace: "default", Name: "tls-warn-10d", Reason: "IngressCertExpiring", Severity: SeverityWarning},
+				{Kind: "Secret", Namespace: "default", Name: "tls-warn-7d12h", Reason: "IngressCertExpiring", Severity: SeverityWarning},
+				{Kind: "Secret", Namespace: "default", Name: "tls-critical-7d", Reason: "IngressCertExpiring", Severity: SeverityCritical},
+				{Kind: "Secret", Namespace: "default", Name: "tls-expired-1h", Reason: "IngressCertExpired", Severity: SeverityCritical},
+			},
+		},
+		{
+			Name: "coredns-hpa-min-replicas",
+			Snapshot: Snapshot{
+				Deployments: []appsv1.Deployment{
+					{
+						ObjectMeta: objectMeta("kube-system", "coredns"),
+						Spec:       appsv1.DeploymentSpec{Replicas: int32Ptr(1)},
+						Status:     appsv1.DeploymentStatus{AvailableReplicas: 1},
+					},
+				},
+				HPAs: []autoscalingv2.HorizontalPodAutoscaler{
+					{
+						ObjectMeta: objectMeta("kube-system", "coredns-hpa"),
+						Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
+							ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{Kind: "Deployment", Name: "coredns"},
+							MinReplicas:    int32Ptr(2),
+						},
+						Status: autoscalingv2.HorizontalPodAutoscalerStatus{
+							CurrentReplicas: 1,
+							DesiredReplicas: 2,
+						},
+					},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "Deployment", Namespace: "kube-system", Name: "coredns", Reason: "CoreDNSNotReady", Severity: SeverityWarning},
+			},
+		},
+		{
+			Name: "coredns-zero-available",
+			Snapshot: Snapshot{
+				Deployments: []appsv1.Deployment{
+					{
+						ObjectMeta: objectMeta("kube-system", "coredns"),
+						Spec:       appsv1.DeploymentSpec{Replicas: int32Ptr(2)},
+						Status:     appsv1.DeploymentStatus{AvailableReplicas: 0},
+					},
+				},
+			},
+			Expect: []GoldenExpectation{
+				{Kind: "Deployment", Namespace: "kube-system", Name: "coredns", Reason: "DeploymentUnavailable", Severity: SeverityCritical},
+				{Kind: "Deployment", Namespace: "kube-system", Name: "coredns", Reason: "CoreDNSNotReady", Severity: SeverityCritical},
 			},
 		},
 	}

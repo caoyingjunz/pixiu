@@ -20,23 +20,25 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 )
 
 const (
-	// certWarnDays / certCriticalDays are the remaining-validity thresholds
+	// certWarnAfter / certCriticalAfter are the remaining-validity thresholds
 	// for ingress TLS certificates. 30 days gives a full renewal window;
 	// 7 days is treated as urgent.
-	certWarnDays     = 30
-	certCriticalDays = 7
+	certWarnAfter     = 30 * 24 * time.Hour
+	certCriticalAfter = 7 * 24 * time.Hour
 )
 
-// StatefulSetAnalyzer detects statefulsets whose ready replicas are below desired.
+// StatefulSetAnalyzer detects statefulsets whose ready replicas are below
+// desired, or whose rolling update is stalled.
 type StatefulSetAnalyzer struct{}
 
 func (StatefulSetAnalyzer) Name() string { return "statefulset" }
@@ -49,30 +51,50 @@ func (StatefulSetAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 		if sts.Spec.Replicas != nil {
 			desired = *sts.Spec.Replicas
 		}
-		if desired <= 0 || sts.Status.ReadyReplicas >= desired {
+		if desired <= 0 {
 			continue
 		}
-		severity := SeverityWarning
-		if sts.Status.ReadyReplicas == 0 {
-			severity = SeverityCritical
+		if sts.Status.ReadyReplicas < desired {
+			severity := SeverityWarning
+			if sts.Status.ReadyReplicas == 0 {
+				severity = SeverityCritical
+			}
+			issues = append(issues, Issue{
+				Kind:      "StatefulSet",
+				Namespace: sts.Namespace,
+				Name:      sts.Name,
+				Reason:    "StatefulSetReplicasNotReady",
+				Severity:  severity,
+				Evidence: withEvents(snapshot, "StatefulSet", sts.Namespace, sts.Name,
+					fmt.Sprintf("desired=%d ready=%d current=%d updated=%d available=%d",
+						desired, sts.Status.ReadyReplicas, sts.Status.CurrentReplicas,
+						sts.Status.UpdatedReplicas, sts.Status.AvailableReplicas)),
+			})
+			continue
 		}
-		issues = append(issues, Issue{
-			Kind:      "StatefulSet",
-			Namespace: sts.Namespace,
-			Name:      sts.Name,
-			Reason:    "StatefulSetReplicasNotReady",
-			Severity:  severity,
-			Evidence: withEvents(snapshot, "StatefulSet", sts.Namespace, sts.Name,
-				fmt.Sprintf("desired=%d ready=%d current=%d updated=%d available=%d",
-					desired, sts.Status.ReadyReplicas, sts.Status.CurrentReplicas,
-					sts.Status.UpdatedReplicas, sts.Status.AvailableReplicas)),
-		})
+		revisionStale := sts.Status.UpdateRevision != "" && sts.Status.CurrentRevision != "" &&
+			sts.Status.CurrentRevision != sts.Status.UpdateRevision
+		if sts.Generation != sts.Status.ObservedGeneration || sts.Status.UpdatedReplicas < desired || revisionStale {
+			issues = append(issues, Issue{
+				Kind:      "StatefulSet",
+				Namespace: sts.Namespace,
+				Name:      sts.Name,
+				Reason:    "StatefulSetUpdateStalled",
+				Severity:  SeverityWarning,
+				Evidence: withEvents(snapshot, "StatefulSet", sts.Namespace, sts.Name,
+					fmt.Sprintf("desired=%d ready=%d updated=%d generation=%d observedGeneration=%d currentRevision=%s updateRevision=%s",
+						desired, sts.Status.ReadyReplicas, sts.Status.UpdatedReplicas,
+						sts.Generation, sts.Status.ObservedGeneration,
+						sts.Status.CurrentRevision, sts.Status.UpdateRevision)),
+			})
+		}
 	}
 	return issues
 }
 
 // DaemonSetAnalyzer detects daemonsets with unscheduled or unready pods,
-// a standard production check for CNI / log / monitoring agents.
+// mis-scheduled pods, or a stalled rolling update, a standard production check
+// for CNI / log / monitoring agents.
 type DaemonSetAnalyzer struct{}
 
 func (DaemonSetAnalyzer) Name() string { return "daemonset" }
@@ -83,24 +105,52 @@ func (DaemonSetAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 		ds := &snapshot.DaemonSets[i]
 		desired := ds.Status.DesiredNumberScheduled
 		ready := ds.Status.NumberReady
-		if desired <= 0 || ready >= desired {
+		if ds.Status.NumberMisscheduled > 0 {
+			issues = append(issues, Issue{
+				Kind:      "DaemonSet",
+				Namespace: ds.Namespace,
+				Name:      ds.Name,
+				Reason:    "DaemonSetMisscheduled",
+				Severity:  SeverityWarning,
+				Evidence: withEvents(snapshot, "DaemonSet", ds.Namespace, ds.Name,
+					fmt.Sprintf("desiredScheduled=%d ready=%d misscheduled=%d available=%d",
+						desired, ready, ds.Status.NumberMisscheduled, ds.Status.NumberAvailable)),
+			})
+		}
+		if desired <= 0 {
 			continue
 		}
-		severity := SeverityWarning
-		if ready == 0 {
-			severity = SeverityCritical
+		if ready < desired {
+			severity := SeverityWarning
+			if ready == 0 {
+				severity = SeverityCritical
+			}
+			issues = append(issues, Issue{
+				Kind:      "DaemonSet",
+				Namespace: ds.Namespace,
+				Name:      ds.Name,
+				Reason:    "DaemonSetReplicasNotReady",
+				Severity:  severity,
+				Evidence: withEvents(snapshot, "DaemonSet", ds.Namespace, ds.Name,
+					fmt.Sprintf("desiredScheduled=%d ready=%d available=%d missed=%d unavailable=%d",
+						desired, ready, ds.Status.NumberAvailable,
+						ds.Status.NumberMisscheduled, ds.Status.NumberUnavailable)),
+			})
+			continue
 		}
-		issues = append(issues, Issue{
-			Kind:      "DaemonSet",
-			Namespace: ds.Namespace,
-			Name:      ds.Name,
-			Reason:    "DaemonSetReplicasNotReady",
-			Severity:  severity,
-			Evidence: withEvents(snapshot, "DaemonSet", ds.Namespace, ds.Name,
-				fmt.Sprintf("desiredScheduled=%d ready=%d available=%d missed=%d unavailable=%d",
-					desired, ready, ds.Status.NumberAvailable,
-					ds.Status.NumberMisscheduled, ds.Status.NumberUnavailable)),
-		})
+		if ds.Generation != ds.Status.ObservedGeneration || ds.Status.UpdatedNumberScheduled < desired {
+			issues = append(issues, Issue{
+				Kind:      "DaemonSet",
+				Namespace: ds.Namespace,
+				Name:      ds.Name,
+				Reason:    "DaemonSetUpdateStalled",
+				Severity:  SeverityWarning,
+				Evidence: withEvents(snapshot, "DaemonSet", ds.Namespace, ds.Name,
+					fmt.Sprintf("desiredScheduled=%d ready=%d updated=%d generation=%d observedGeneration=%d unavailable=%d",
+						desired, ready, ds.Status.UpdatedNumberScheduled,
+						ds.Generation, ds.Status.ObservedGeneration, ds.Status.NumberUnavailable)),
+			})
+		}
 	}
 	return issues
 }
@@ -127,17 +177,19 @@ func (NodeVersionAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 	if len(counts) < 2 {
 		return nil
 	}
-	// Majority minor is the baseline; tie-break to the lexicographically
-	// smallest (oldest) so the report lists nodes that drift away from it.
+	// Majority minor is the baseline; on a tie, pick the numerically highest
+	// version so older nodes are reported as drifting.
 	baseline := ""
 	best := 0
 	keys := make([]string, 0, len(counts))
 	for k := range counts {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		return compareMinorVersion(keys[i], keys[j]) < 0
+	})
 	for _, k := range keys {
-		if counts[k] > best {
+		if counts[k] >= best {
 			best = counts[k]
 			baseline = k
 		}
@@ -182,6 +234,46 @@ func kubeletMinor(version string) string {
 	return parts[0] + "." + parts[1]
 }
 
+func splitMinor(version string) (int, int, bool) {
+	parts := strings.SplitN(version, ".", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	major, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, 0, false
+	}
+	minor, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// compareMinorVersion compares two "major.minor" strings numerically so that
+// "1.9" sorts before "1.10". It falls back to lexicographic comparison when
+// either input cannot be parsed.
+func compareMinorVersion(a, b string) int {
+	amajor, aminor, aok := splitMinor(a)
+	bmajor, bminor, bok := splitMinor(b)
+	if !aok || !bok {
+		return strings.Compare(a, b)
+	}
+	if amajor != bmajor {
+		if amajor < bmajor {
+			return -1
+		}
+		return 1
+	}
+	if aminor < bminor {
+		return -1
+	}
+	if aminor > bminor {
+		return 1
+	}
+	return 0
+}
+
 // IngressCertAnalyzer parses ingress TLS certificates collected from secrets
 // and reports those expired or nearing expiry. This needs no host access.
 type IngressCertAnalyzer struct{}
@@ -193,44 +285,67 @@ func (IngressCertAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 	refs := make(map[string][]string)
 	for i := range snapshot.Ingresses {
 		ing := &snapshot.Ingresses[i]
+		seen := make(map[string]bool)
 		for _, tls := range ing.Spec.TLS {
 			if tls.SecretName == "" {
 				continue
 			}
 			key := ing.Namespace + "/" + tls.SecretName
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 			refs[key] = append(refs[key], ing.Name)
 		}
 	}
 
-	now := time.Now()
+	now := snapshot.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	keys := make([]string, 0, len(snapshot.IngressTLSCerts))
+	for key := range snapshot.IngressTLSCerts {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
 	issues := make([]Issue, 0)
-	for key, pemBytes := range snapshot.IngressTLSCerts {
-		cert, err := parseFirstCert(pemBytes)
+	for _, key := range keys {
+		cert, err := parseFirstCert(snapshot.IngressTLSCerts[key])
 		if err != nil {
 			continue
 		}
-		days := int(cert.NotAfter.Sub(now).Hours() / 24)
-		if days > certWarnDays {
+		remaining := cert.NotAfter.Sub(now)
+		if remaining >= certWarnAfter {
 			continue
 		}
 		severity := SeverityWarning
 		reason := "IngressCertExpiring"
-		if days < 0 {
+		if remaining <= 0 {
 			severity = SeverityCritical
 			reason = "IngressCertExpired"
-		} else if days <= certCriticalDays {
+		} else if remaining <= certCriticalAfter {
 			severity = SeverityCritical
 		}
-		ingressNames := refs[key]
+		ingressNames := append([]string(nil), refs[key]...)
 		sort.Strings(ingressNames)
+		ingressRef := fmt.Sprintf("ingress: %s", strings.Join(ingressNames, ","))
+		if len(ingressNames) == 0 {
+			ingressRef = "not referenced by any ingress"
+		}
+		namespace, name := key, key
+		if parts := strings.SplitN(key, "/", 2); len(parts) == 2 {
+			namespace, name = parts[0], parts[1]
+		}
+		daysRemaining := int(math.Floor(remaining.Hours() / 24))
 		issues = append(issues, Issue{
-			Kind:      "Ingress",
-			Namespace: strings.SplitN(key, "/", 2)[0],
-			Name:      strings.Join(ingressNames, ","),
+			Kind:      "Secret",
+			Namespace: namespace,
+			Name:      name,
 			Reason:    reason,
 			Severity:  severity,
-			Evidence: fmt.Sprintf("tls secret %s notAfter=%s daysRemaining=%d (ingress: %s)",
-				key, cert.NotAfter.UTC().Format(time.RFC3339), days, strings.Join(ingressNames, ",")),
+			Evidence: fmt.Sprintf("ingress TLS secret %s notAfter=%s daysRemaining=%d (%s)",
+				key, cert.NotAfter.UTC().Format(time.RFC3339), daysRemaining, ingressRef),
 		})
 	}
 	return issues
@@ -240,6 +355,9 @@ func parseFirstCert(pemBytes []byte) (*x509.Certificate, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		return nil, fmt.Errorf("no PEM block found")
+	}
+	if block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("unexpected PEM block type %q", block.Type)
 	}
 	return x509.ParseCertificate(block.Bytes)
 }
@@ -252,6 +370,11 @@ func (CoreDNSAnalyzer) Name() string { return "coredns" }
 
 func (CoreDNSAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 	const minCoreDNSReplicas = 2
+	// CoreDNS lives in kube-system; skip namespace-scoped snapshots of other
+	// namespaces rather than treating them as "CoreDNS missing".
+	if snapshot.Namespace != "" && snapshot.Namespace != "kube-system" {
+		return nil
+	}
 	issues := make([]Issue, 0)
 	for i := range snapshot.Deployments {
 		dep := &snapshot.Deployments[i]
@@ -266,6 +389,15 @@ func (CoreDNSAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 		if dep.Spec.Replicas != nil {
 			desired = *dep.Spec.Replicas
 		}
+		hpaNote := ""
+		if minReplicas := hpaMinReplicas(snapshot.HPAs, dep.Namespace, dep.Name); minReplicas > desired {
+			desired = minReplicas
+			hpaNote = fmt.Sprintf(" (HPA minReplicas=%d)", minReplicas)
+		}
+		available := dep.Status.AvailableReplicas
+		// CoreDNS availability overlaps with DeploymentAnalyzer's generic
+		// DeploymentUnavailable check on purpose: this analyzer adds the HA
+		// baseline (>=2 replicas) and DNS-specific context.
 		if desired < minCoreDNSReplicas {
 			issues = append(issues, Issue{
 				Kind:      "Deployment",
@@ -276,21 +408,43 @@ func (CoreDNSAnalyzer) Analyze(snapshot *Snapshot) []Issue {
 				Evidence: fmt.Sprintf("core dns desired=%d below high-availability minimum %d; a single node failure would break cluster DNS",
 					desired, minCoreDNSReplicas),
 			})
-			continue
 		}
-		if dep.Status.AvailableReplicas < desired {
+		if available < desired {
+			severity := SeverityWarning
+			if available == 0 {
+				severity = SeverityCritical
+			}
 			issues = append(issues, Issue{
 				Kind:      "Deployment",
 				Namespace: dep.Namespace,
 				Name:      dep.Name,
 				Reason:    "CoreDNSNotReady",
-				Severity:  SeverityWarning,
-				Evidence: fmt.Sprintf("core dns desired=%d available=%d; DNS resolution may be degraded",
-					desired, dep.Status.AvailableReplicas),
+				Severity:  severity,
+				Evidence: fmt.Sprintf("core dns desired=%d%s available=%d; DNS resolution may be degraded",
+					desired, hpaNote, available),
 			})
 		}
 	}
 	return issues
+}
+
+// hpaMinReplicas returns the highest minReplicas among HPAs targeting the
+// given Deployment, or 0 when none apply.
+func hpaMinReplicas(hpas []autoscalingv2.HorizontalPodAutoscaler, namespace, name string) int32 {
+	var result int32
+	for i := range hpas {
+		hpa := &hpas[i]
+		if hpa.Namespace != namespace {
+			continue
+		}
+		if !strings.EqualFold(hpa.Spec.ScaleTargetRef.Kind, "Deployment") || hpa.Spec.ScaleTargetRef.Name != name {
+			continue
+		}
+		if hpa.Spec.MinReplicas != nil && *hpa.Spec.MinReplicas > result {
+			result = *hpa.Spec.MinReplicas
+		}
+	}
+	return result
 }
 
 // compile-time interface assertions.
@@ -301,7 +455,3 @@ var (
 	_ Analyzer = IngressCertAnalyzer{}
 	_ Analyzer = CoreDNSAnalyzer{}
 )
-
-// keep corev1 referenced for potential future typed constants without
-// introducing an unused-import build failure on older toolchains.
-var _ = corev1.TLSCertKey

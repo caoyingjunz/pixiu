@@ -19,6 +19,7 @@ package analyzer
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -38,6 +39,7 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 	}
 	snapshot := &Snapshot{
 		Namespace:       namespace,
+		Now:             time.Now(),
 		MissingSecrets:  make(map[string]bool),
 		IngressTLSCerts: make(map[string][]byte),
 	}
@@ -58,17 +60,15 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 
 	statefulSets, err := k8s.AppsV1().StatefulSets(namespace).List(ctx, listOptions)
 	if err != nil {
-		klog.V(2).Infof("diagnostic collector skipped statefulset list: %v", err)
-	} else {
-		snapshot.StatefulSets = statefulSets.Items
+		return nil, fmt.Errorf("list statefulsets: %w", err)
 	}
+	snapshot.StatefulSets = statefulSets.Items
 
 	daemonSets, err := k8s.AppsV1().DaemonSets(namespace).List(ctx, listOptions)
 	if err != nil {
-		klog.V(2).Infof("diagnostic collector skipped daemonset list: %v", err)
-	} else {
-		snapshot.DaemonSets = daemonSets.Items
+		return nil, fmt.Errorf("list daemonsets: %w", err)
 	}
+	snapshot.DaemonSets = daemonSets.Items
 
 	nodes, err := k8s.CoreV1().Nodes().List(ctx, listOptions)
 	if err != nil {
@@ -123,6 +123,9 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 
 	// Confirm which ingress TLS secrets are actually missing, and retain the
 	// certificate bytes of those present so expiry can be checked offline.
+	// Secrets that could not be read or lack tls.crt are recorded as collection
+	// warnings and skipped from further lookups (deduped by key).
+	warnedSecrets := make(map[string]bool)
 	for i := range ingresses.Items {
 		ing := &ingresses.Items[i]
 		for _, tls := range ing.Spec.TLS {
@@ -130,6 +133,9 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 				continue
 			}
 			key := ing.Namespace + "/" + tls.SecretName
+			if warnedSecrets[key] {
+				continue
+			}
 			if _, seen := snapshot.MissingSecrets[key]; seen {
 				continue
 			}
@@ -141,13 +147,20 @@ func Collect(ctx context.Context, k8s kubernetes.Interface, namespace string) (*
 				if apierrors.IsNotFound(getErr) {
 					snapshot.MissingSecrets[key] = true
 				} else {
-					klog.V(2).Infof("diagnostic collector failed to read tls secret %s: %v", key, getErr)
+					snapshot.CollectionWarnings = append(snapshot.CollectionWarnings,
+						fmt.Sprintf("read tls secret %s: %v", key, getErr))
+					warnedSecrets[key] = true
 				}
 				continue
 			}
-			if crt, ok := secret.Data[corev1.TLSCertKey]; ok {
-				snapshot.IngressTLSCerts[key] = crt
+			crt, ok := secret.Data[corev1.TLSCertKey]
+			if !ok || len(crt) == 0 {
+				snapshot.CollectionWarnings = append(snapshot.CollectionWarnings,
+					fmt.Sprintf("tls secret %s has no %s", key, corev1.TLSCertKey))
+				warnedSecrets[key] = true
+				continue
 			}
+			snapshot.IngressTLSCerts[key] = crt
 		}
 	}
 	return snapshot, nil

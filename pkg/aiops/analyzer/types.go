@@ -21,6 +21,7 @@ package analyzer
 import (
 	"context"
 	"sort"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -52,6 +53,10 @@ type Issue struct {
 type Snapshot struct {
 	Namespace string
 
+	// Now is the reference time for time-based analyzers (e.g. certificate
+	// expiry). A zero value means time.Now() should be used.
+	Now time.Time
+
 	Pods         []corev1.Pod
 	Deployments  []appsv1.Deployment
 	StatefulSets []appsv1.StatefulSet
@@ -73,6 +78,12 @@ type Snapshot struct {
 	// that do exist, keyed by "<namespace>/<secretName>". It enables
 	// certificate-expiry checks without requiring host access.
 	IngressTLSCerts map[string][]byte
+
+	// CollectionWarnings records non-fatal problems encountered while collecting
+	// the snapshot (e.g. unreadable or malformed ingress TLS secrets). They are
+	// surfaced in the diagnostic report summary so missing data is not mistaken
+	// for a clean result.
+	CollectionWarnings []string
 }
 
 // Analyzer inspects a snapshot and returns findings.
