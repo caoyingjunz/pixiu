@@ -105,7 +105,7 @@ func (c *controller) Delete(ctx context.Context, id int64) error {
 		if err := tx.Aiops().Conversation().Delete(ctx, id); err != nil {
 			return err
 		}
-		return tx.Aiops().Message().DeleteByConversationId(ctx, id)
+		return tx.Aiops().Message().DeleteBy(ctx, id)
 	}); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
