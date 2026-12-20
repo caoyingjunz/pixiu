@@ -95,7 +95,6 @@ func MessagesToChatMessages(msgs []model.Message) []llm.ChatMessage {
 }
 
 // MessagesToHistoryJSON 把消息记录转换为前端会话详情兼容的 history JSON 字符串。
-// 格式与旧 blob 一致（role + content 数组），前端无需改动。
 func MessagesToHistoryJSON(msgs []model.Message) string {
 	turns := normalizeTurns(msgs)
 	if len(turns) == 0 {
