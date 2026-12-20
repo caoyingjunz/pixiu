@@ -29,6 +29,7 @@ import (
 type ConversationInterface interface {
 	Create(ctx context.Context, object *model.Conversation) (*model.Conversation, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
+	UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error
 	Delete(ctx context.Context, id int64) error
 	Get(ctx context.Context, id int64) (*model.Conversation, error)
 	GetCurrent(ctx context.Context, userId int64) (*model.Conversation, error)
@@ -67,6 +68,13 @@ func (a *conversation) Update(ctx context.Context, id int64, resourceVersion int
 		return errors.ErrRecordNotFound
 	}
 	return nil
+}
+
+// UpdateWithoutVersion 更新会话元数据，不校验/不递增 resource_version。
+// 用于非冲突敏感的元数据续写（每轮回复后的 provider/model/previous_response_id）。
+func (a *conversation) UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error {
+	updates["gmt_modified"] = time.Now()
+	return a.db.WithContext(ctx).Model(&model.Conversation{}).Where("id = ?", id).Updates(updates).Error
 }
 
 func (a *conversation) Delete(ctx context.Context, id int64) error {
