@@ -338,7 +338,7 @@ func (c *controller) Run(
 			klog.Errorf("failed to get ai conversation(%d): %v", req.ConversationId, convErr)
 			return nil, apierrors.ErrServerInternal
 		}
-		if conversation == nil {
+		if conversation == nil || (user.Role != model.RoleRoot && conversation.UserId != user.Id) {
 			return nil, apierrors.NewError(fmt.Errorf("ai conversation not found"), http.StatusNotFound)
 		}
 		// 会话历史从 messages 表按 conversation_id 重建，不再依赖 conversations.history blob。

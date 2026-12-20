@@ -101,7 +101,12 @@ func (c *controller) Delete(ctx context.Context, id int64) error {
 		return apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
 	}
 
-	if err = c.factory.Aiops().Conversation().Delete(ctx, id); err != nil {
+	if err = c.factory.Transaction(ctx, func(tx db.ShareDaoFactory) error {
+		if err := tx.Aiops().Conversation().Delete(ctx, id); err != nil {
+			return err
+		}
+		return tx.Aiops().Message().DeleteByConversationId(ctx, id)
+	}); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return apierrors.NewError(fmt.Errorf("conversation not found"), http.StatusNotFound)
 		}

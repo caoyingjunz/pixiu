@@ -29,6 +29,7 @@ import (
 type MessageInterface interface {
 	Create(ctx context.Context, object *model.Message) (*model.Message, error)
 	Delete(ctx context.Context, id int64) error
+	DeleteByConversationId(ctx context.Context, conversationID int64) error
 	Get(ctx context.Context, id int64) (*model.Message, error)
 	List(ctx context.Context, opts ...Options) ([]model.Message, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
@@ -61,6 +62,15 @@ func (a *message) Delete(ctx context.Context, id int64) error {
 		return errors.ErrRecordNotFound
 	}
 	return nil
+}
+
+// DeleteByConversationId 删除指定会话的全部消息记录（删除会话时级联清理）。
+// conversationID <= 0 时直接返回，避免误删 conversation_id=0 的孤儿记录。
+func (a *message) DeleteByConversationId(ctx context.Context, conversationID int64) error {
+	if conversationID <= 0 {
+		return nil
+	}
+	return a.db.WithContext(ctx).Where("conversation_id = ?", conversationID).Delete(&model.Message{}).Error
 }
 
 func (a *message) Get(ctx context.Context, id int64) (*model.Message, error) {

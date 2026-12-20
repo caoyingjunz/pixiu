@@ -122,7 +122,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	}
 
 	if runErr != nil {
-		c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, runErr, time.Since(startTime))
+		_ = c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, runErr, time.Since(startTime))
 		if errors.Is(runErr, agentruntime.ErrQuotaExceeded) {
 			return nil, apierrors.NewError(fmt.Errorf("agent run failed: %w", runErr), http.StatusTooManyRequests)
 		}
@@ -134,7 +134,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		_ = emit(&types.AiopsStreamEvent{
 			Type:    "status",
 			Stage:   "warning",
-			Message: "回复已生成，但本轮会话未成功保存",
+			Message: "回复已生成，但会话信息未更新",
 		})
 	} else {
 		conversationID = persistedConversationID
@@ -155,7 +155,13 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		}
 	}
 
-	c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, nil, time.Since(startTime))
+	if recErr := c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, nil, time.Since(startTime)); recErr != nil {
+		_ = emit(&types.AiopsStreamEvent{
+			Type:    "status",
+			Stage:   "warning",
+			Message: "回复已生成，但本轮对话记录未保存",
+		})
+	}
 
 	resp := &types.AiopsRespondResponse{
 		ConversationId: conversationID,
@@ -213,9 +219,9 @@ func (c *controller) recordAssistantMessage(
 	usage llm.Usage,
 	runErr error,
 	duration time.Duration,
-) {
+) error {
 	if provider == nil {
-		return
+		return nil
 	}
 	usage = usage.Normalize()
 
@@ -246,11 +252,13 @@ func (c *controller) recordAssistantMessage(
 		record.UserName = u.Name
 	}
 	if runErr != nil {
-		record.ErrorMessage = normalizeAuditText(runErr.Error())
+		record.ErrorMessage = truncateErrorMessage(runErr.Error())
 	}
 	if _, err := c.factory.Aiops().Message().Create(recordCtx, record); err != nil {
 		klog.Errorf("failed to create ai message record for response(%s): %v", responseID, err)
+		return err
 	}
+	return nil
 }
 
 func getRequestIDFromContext(ctx context.Context) string {
@@ -456,8 +464,8 @@ func (c *controller) maybeGenerateConversationTitle(provider *model.AiopsProvide
 }
 
 // persistConversation 创建或更新会话元数据。会话历史已改由 messages 表承载
-// （见 recordAssistantMessage），此处不再写入 history blob，因此也不存在同会话
-// 并发追加历史时的乐观锁冲突，无需重试。
+// （见 recordAssistantMessage），此处不再写入 history blob；元数据更新不做乐观锁
+// （last-write-wins），不会因同会话并发、标题生成或重命名而冲突。
 func (c *controller) persistConversation(
 	ctx context.Context,
 	provider *model.AiopsProvider,
@@ -498,14 +506,28 @@ func (c *controller) persistConversation(
 		"model":                modelName,
 		"previous_response_id": responseID,
 	}
-	if err := c.factory.Aiops().Conversation().Update(ctx, conversation.Id, conversation.ResourceVersion, updates); err != nil {
+	if err := c.factory.Aiops().Conversation().UpdateWithoutVersion(ctx, conversation.Id, updates); err != nil {
 		klog.Errorf("failed to update ai conversation(%d): %v", conversation.Id, err)
 		return 0, apierrors.ErrServerInternal
 	}
 	return conversation.Id, nil
 }
 
-// normalizeAuditText 去除审计文本首尾空白，不做长度截断（上下文不设上限）。
+// normalizeAuditText 去除 input/output 文本首尾空白；两列均为 longtext，不做长度截断
+// （会话上下文不设上限）。
 func normalizeAuditText(text string) string {
 	return strings.TrimSpace(text)
+}
+
+// maxErrorMessageRunes 限制错误信息长度：error_message 列为 MySQL TEXT（约 64KB），
+// 按 rune 截断 8000（与 runtime 写 executions 错误字段口径一致），避免超长错误体导致写入失败。
+const maxErrorMessageRunes = 8000
+
+func truncateErrorMessage(text string) string {
+	text = strings.TrimSpace(text)
+	runes := []rune(text)
+	if len(runes) <= maxErrorMessageRunes {
+		return text
+	}
+	return string(runes[:maxErrorMessageRunes])
 }

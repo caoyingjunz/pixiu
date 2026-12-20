@@ -622,7 +622,7 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 			ReasoningTokens: totalUsage.ReasoningTokens,
 		}
 		if finalErr != nil {
-			message.ErrorMessage = strings.TrimSpace(finalErr.Error())
+			message.ErrorMessage = truncateText(finalErr.Error(), 8000)
 		}
 		msgCtx, cancelMsg := context.WithTimeout(context.Background(), 3*time.Second)
 		if _, err := r.factory.Aiops().Message().Create(msgCtx, message); err != nil {

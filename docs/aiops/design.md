@@ -250,8 +250,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 ```
 
   转换时剥离"连续对话场景"包装提示词，避免噪声反复进入上下文；列表接口不组装 `history`（避免 N+1 查询）。历史文本不设长度上限：落库仅去首尾空白（`normalizeAuditText`），重建也不裁剪。
-- 历史清理：不设应用内定时清理任务；`messages` / `conversations` 表的数据保留由数据库层面（如分区、归档）按需处理。
-- 并发写：历史从 messages 追加（INSERT），`persistConversation` 只更新会话元数据，不再写 history blob，消除了原先同会话并发追加历史的乐观锁冲突根源。
+- 历史清理：不设应用内定时清理任务；`messages` / `conversations` 表的数据保留由数据库层面（如分区、归档）按需处理；删除会话时同事务级联删除该会话全部 `messages`（历史随会话删除）。
+- 并发写：历史从 messages 追加（INSERT）；`persistConversation` 只以 `UpdateWithoutVersion`（不做乐观锁，last-write-wins）更新会话元数据，不再写 history blob，同会话并发/标题生成/重命名不再造成乐观锁冲突；元数据更新失败发 `status/warning` 事件「回复已生成，但会话信息未更新」。
 - `previous_response_id` 与 history 边界：上下文只来自 `messages`（`MessagesToChatMessages` 不读取 `previous_response_id`）；`previous_response_id` 仅作为 OpenAI responses 协议的续写线索落库，不作为上下文来源。
 - 标题：
   - 规则兜底 `buildConversationTitle`：剥离「这是一个连续对话场景…用户问题: 」包装、去除代码块、压缩空白、取首句、去尾部标点、按 rune 截断到 30 并追加 `…`；空标题为 `"新对话"`。
@@ -260,14 +260,14 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 - 操作与权限：
   - `GetCurrent`：按 `is_current` 取当前用户当前会话，可返回空。
   - `SetCurrent`：`id <= 0` 清空当前用户 `is_current`（新建会话）；否则校验归属后设置。
-  - `Delete` / `Rename` / `Get` / `ListExecutions`：归属校验，root 可操作任意会话，其余用户仅自己的会话，越权按 404 处理。
+  - `Delete` / `Rename` / `Get` / `ListExecutions`：归属校验，root 可操作任意会话，其余用户仅自己的会话，越权按 404 处理；`Delete` 同事务级联删除该会话全部 `messages`。
   - `List`：分页、修改时间倒序；root 看全部，非 root 仅自己；仅支持 `provider` 过滤（**不支持下标题搜索**，前端传入的 `conversation_title` 当前未被后端消费）。
 
 ### 3.6 消息与执行记录
 
 - 表 `messages`：`user_id` / `user_name` / `request_id` / `trace_id` / `agent_id` / `provider_id` / `conversation_id` / `provider` / `model` / `response_id` / `input_text` / `output_text` / `success` / `error_message` / `duration` / `input_tokens` / `output_tokens` / `total_tokens` / `cached_tokens` / `reasoning_tokens`。
   - 写入时机：`respond.Stream` 通过 Runtime 执行时传 `SkipMessageRecord=true`，由控制器在成功/失败两条路径统一 `recordAssistantMessage` 写一条；`Agent.Run` 等其它入口在 Runtime 内部写一条（`SkipMessageRecord=false`）。
-  - 写入细节：3 秒后台上下文；`input_text` / `output_text` / `error_message` 仅去首尾空白（`normalizeAuditText`），不设长度上限；usage 先 `Normalize()` 再落库。
+  - 写入细节：3 秒后台上下文；`input_text` / `output_text` 仅去首尾空白（`normalizeAuditText`），不设长度上限；`error_message` 按 rune 截断 8000（列为 TEXT，与 executions 错误字段一致）；消息写入失败发 `status/warning` 事件「回复已生成，但本轮对话记录未保存」；usage 先 `Normalize()` 再落库。
   - 历史来源：messages 表是会话上下文的唯一权威来源，历史重建见 3.5 节与 `pkg/controller/aiops/history`。
 - 表 `executions`：`user_id` / `user_name` / `request_id` / `trace_id` / `agent_id` / `provider_id` / `conversation_id` / `provider` / `model` / `tool_name` / `call_id` / `arguments` / `output` / `success` / `error_message` / `duration`。
   - 写入时机：Runtime 每次工具调用（无论成功、失败、未审批、未知工具）写一条；`arguments` / `output` 截断 8000（失败时 `output` 记录原始错误信息）。
@@ -493,7 +493,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
   - 内置智能体所有登录用户可读，任何写入（更新/删除）返回 403 `builtin agent cannot be modified`；
   - 自定义智能体仅归属者或 root 可写；`canReadAgent`：root/admin 可读全部，其余用户可读自己的或内置智能体；
   - `List` 支持名称模糊搜索与分页；
-  - `Run`：要求可见且 `enabled=true`，`input` 必填；账号解析优先级 `agent.AccountId` → 当前用户首个账号（root 可回退任意账号），非 root 校验账号归属（403）；若传 `conversation_id > 0` 则读取会话历史（此路径未校验会话归属）；`TriggerType` 默认 `manual`，`TriggerRef = "agent:<id>"`；配额超限 429，其它运行错误 502。
+  - `Run`：要求可见且 `enabled=true`，`input` 必填；账号解析优先级 `agent.AccountId` → 当前用户首个账号（root 可回退任意账号），非 root 校验账号归属（403）；若传 `conversation_id > 0` 则读取会话历史，并校验会话归属（root 可绕过，越权按 404 处理）；`TriggerType` 默认 `manual`，`TriggerRef = "agent:<id>"`；配额超限 429，其它运行错误 502。
   - `ListRuns`：root/admin 看全部，否则仅自己的运行；支持 `run_status` 过滤与分页。
   - `GetRun`：返回 run + steps（`seq` 升序）+ approvals（id 升序）；可见性 `canReadRun`。
 - `RunBuiltin(ctx, name, input, triggerType, triggerRef, extraContext)`：内置智能体必须存在且启用；账号解析为 `agent.AccountId` → root 首个账号 → 任意首个账号；以 root 用户运行；`SkipMessageRecord=false`；`extraContext` 透传给 Runtime。
@@ -861,7 +861,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 外部 MCP Server `credential` | AES-GCM 加密（`base64(nonce||ciphertext)`），密钥为 SHA-256(`encrypt_key`)，缺省回退 SHA-256(`"pixiu-aiops-mcp:" + jwt_key`) | `json:"-"`，不回传 | 未配置 `encrypt_key` 时启动打告警日志；回退密钥依赖 `jwt_key` |
 | 模型账号 `api_key` | 明文入库（`type:text`），写入时仅 trim | `json:"-"` + API 层掩码（`<=8 → ********`，否则前 4 + `****` + 后 4） | **明文存储**，未复用 `encryptutil`，见后续演进建议 |
 | 审批 `token` | 随机 32 字节 hex，落库 `aiops_approvals.token` | 决策 API 转换时省略，不回传 | 有效期 10 分钟（批准时刻 +10m） |
-| 审计文本 | 不设长度上限，仅去首尾空白（`normalizeAuditText`） | messages / executions 查询返回 | 非加密字段 |
+| 审计文本 | `input_text` / `output_text`（longtext）仅去首尾空白（`normalizeAuditText`）不设上限；`error_message`（TEXT）与 `executions` 字段截断 8000 runes | messages / executions 查询返回 | 非加密字段 |
 | 工具输出 | Registry 截断 4000 runes；护栏脱敏 | SSE `tool_result` 截断 4000 | 依赖 `aiops_guard`（默认开启） |
 
 ### 13.3 提示词注入与内容护栏
