@@ -17,12 +17,8 @@ limitations under the License.
 package notify
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -142,22 +138,12 @@ func pingFeishuChannel(config string) error {
 		return fmt.Errorf("飞书 Webhook URL 未配置")
 	}
 
+	now := time.Now()
 	payload := map[string]interface{}{
-		"msg_type": "text",
-		"content": map[string]string{
-			"text": fmt.Sprintf("Pixiu 连通性测试 - %s", time.Now().Format("2006-01-02 15:04:05")),
-		},
+		"msg_type": "interactive",
+		"card":     buildFeishuPingCard(now),
 	}
-
-	secret := strings.TrimSpace(cfg.Secret)
-	if secret != "" {
-		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-		stringToSign := timestamp + "\n" + secret
-		mac := hmac.New(sha256.New, []byte(stringToSign))
-		sign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-		payload["timestamp"] = timestamp
-		payload["sign"] = sign
-	}
+	attachFeishuSignature(payload, cfg.Secret, now)
 
 	body, _, err := postJSON(webhookURL, nil, payload)
 	if err != nil {

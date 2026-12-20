@@ -20,7 +20,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -38,15 +41,20 @@ var labelPlaceholderPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}
 
 // NotificationTemplateData is the context for rule.NotifyTemplate (text/template).
 type NotificationTemplateData struct {
-	RuleId       int64 // 关联的规则id
-	RuleName     string
-	Expr         string // 表达式
-	Value        string // 当前值
-	Severity     string // 告警级别，如 P0 / P1 / P2
-	FireTime     string // 告警首次触发时间（event.gmt_create）
-	TriggerTime  string // 本次告警通知发送时间
-	ResourceType string
-	ResourceName string
+	RuleId            int64 // 关联的规则id
+	RuleName          string
+	EventId           int64  // 关联的事件id
+	Description       string // 规则描述
+	Expr              string // 表达式
+	Value             string // 当前值
+	Severity          string // 告警级别，如 P0 / P1 / P2
+	FireTime          string // 告警首次触发时间（event.gmt_create）
+	TriggerTime       string // 本次告警通知发送时间
+	Duration          string // 告警持续时长
+	NotifyCount       int    // 当前通知次数
+	ResourceType      string
+	ResourceName      string
+	ResourceNamespace string
 
 	// 附加值
 	Labels      map[string]string
@@ -59,16 +67,21 @@ type NotificationTemplateData struct {
 }
 
 func buildNotificationTitle(rule *model.AlertRule, event *model.AlertEvent, recovered bool) string {
-	if rule == nil {
-		if recovered {
-			return "[恢复] 未知规则"
-		}
-		return "[告警] 未知规则"
+	ruleName := "未知规则"
+	if rule != nil && strings.TrimSpace(rule.Name) != "" {
+		ruleName = rule.Name
+	} else if event != nil && strings.TrimSpace(event.RuleName) != "" {
+		ruleName = event.RuleName
 	}
 	if recovered {
-		return fmt.Sprintf("[恢复] %s", rule.Name)
+		return fmt.Sprintf("[恢复] %s", ruleName)
 	}
-	return fmt.Sprintf("[告警] %s", rule.Name)
+	if event != nil {
+		if sev := formatNotificationSeverity(event.Severity); sev != "" {
+			return fmt.Sprintf("[告警][%s] %s", sev, ruleName)
+		}
+	}
+	return fmt.Sprintf("[告警] %s", ruleName)
 }
 
 // 构造真实通知内容
@@ -81,25 +94,73 @@ func buildNotificationContent(rule *model.AlertRule, event *model.AlertEvent, re
 		}
 	}
 
-	klog.V(4).Infof("no notify template configured for rule(%d), using default notification content", rule.Id)
+	if rule != nil {
+		klog.V(4).Infof("no notify template configured for rule(%d), using default notification content", rule.Id)
+	}
 	return defaultNotificationContent(rule, event, recovered)
 }
 
 func defaultNotificationContent(rule *model.AlertRule, event *model.AlertEvent, recovered bool) string {
-	ruleName := "未知规则"
-	if rule != nil {
-		ruleName = rule.Name
+	data := buildNotificationTemplateData(rule, event, recovered)
+	ruleName := data.RuleName
+	if ruleName == "" {
+		ruleName = "未知规则"
 	}
-	triggerValue, triggerExpr, recoverValue := "", "", ""
-	if event != nil {
-		triggerValue = event.TriggerValue
-		triggerExpr = event.TriggerExpr
-		recoverValue = event.RecoverValue
+
+	var lines []string
+	if recovered {
+		lines = append(lines, fmt.Sprintf("[告警恢复] %s", ruleName))
+	} else {
+		lines = append(lines, fmt.Sprintf("[告警触发] %s", ruleName))
+	}
+	if data.Severity != "" {
+		lines = append(lines, fmt.Sprintf("告警级别: %s", data.Severity))
+	}
+	if target := formatNotificationResource(data.ResourceType, data.ResourceName, data.ResourceNamespace); target != "" {
+		lines = append(lines, fmt.Sprintf("告警对象: %s", target))
 	}
 	if recovered {
-		return fmt.Sprintf("规则 %s 已恢复，当前值: %s", ruleName, recoverValue)
+		recoverVal := formatNotificationValue(data.RecoverValue)
+		triggerVal := formatNotificationValue(data.Value)
+		if recoverVal != "" && triggerVal != "" {
+			lines = append(lines, fmt.Sprintf("恢复值: %s (触发值: %s)", recoverVal, triggerVal))
+		} else if recoverVal != "" {
+			lines = append(lines, fmt.Sprintf("恢复值: %s", recoverVal))
+		}
+	} else if val := formatNotificationValue(data.Value); val != "" {
+		lines = append(lines, fmt.Sprintf("当前值: %s", val))
 	}
-	return fmt.Sprintf("规则 %s 触发，当前值: %s，条件: %s", ruleName, triggerValue, triggerExpr)
+	if data.Expr != "" {
+		lines = append(lines, fmt.Sprintf("触发条件: %s", data.Expr))
+	}
+	if data.FireTime != "" {
+		lines = append(lines, fmt.Sprintf("首次触发: %s", data.FireTime))
+	}
+	if recovered {
+		if data.RecoverTime != "" {
+			if data.Duration != "" {
+				lines = append(lines, fmt.Sprintf("恢复时间: %s (持续 %s)", data.RecoverTime, data.Duration))
+			} else {
+				lines = append(lines, fmt.Sprintf("恢复时间: %s", data.RecoverTime))
+			}
+		}
+	} else if data.TriggerTime != "" {
+		suffix := ""
+		if data.NotifyCount > 1 {
+			suffix = fmt.Sprintf(" (第 %d 次通知)", data.NotifyCount)
+		}
+		lines = append(lines, fmt.Sprintf("通知时间: %s%s", data.TriggerTime, suffix))
+	}
+	if desc := strings.TrimSpace(data.Description); desc != "" {
+		lines = append(lines, fmt.Sprintf("规则说明: %s", desc))
+	}
+	if labelLine := formatNotificationLabels(data.Labels); labelLine != "" {
+		lines = append(lines, fmt.Sprintf("事件标签: %s", labelLine))
+	}
+	if annLine := formatNotificationAnnotations(data.Annotations); annLine != "" {
+		lines = append(lines, fmt.Sprintf("附加信息: %s", annLine))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func renderNotifyTemplate(tplText string, rule *model.AlertRule, event *model.AlertEvent, recovered bool) (string, error) {
@@ -121,12 +182,15 @@ func renderNotifyTemplate(tplText string, rule *model.AlertRule, event *model.Al
 }
 
 func buildNotificationTemplateData(rule *model.AlertRule, event *model.AlertEvent, recovered bool) NotificationTemplateData {
+	now := time.Now()
 	data := NotificationTemplateData{IsRecovered: recovered, Labels: map[string]string{}}
 	if rule != nil {
 		data.RuleId = rule.Id
 		data.RuleName = rule.Name
+		data.Description = strings.TrimSpace(rule.Description)
 	}
 	if event != nil {
+		data.EventId = event.Id
 		if data.RuleId == 0 {
 			data.RuleId = event.RuleId
 		}
@@ -141,11 +205,20 @@ func buildNotificationTemplateData(rule *model.AlertRule, event *model.AlertEven
 		data.RecoverValue = event.RecoverValue
 		data.ResourceType = event.ResourceType
 		data.ResourceName = event.ResourceName
+		data.ResourceNamespace = event.ResourceNamespace
+		data.NotifyCount = event.NotifyCurNumber
 		data.Annotations = event.Annotations
 		data.FireTime = formatNotificationTime(event.GmtCreate)
-		data.TriggerTime = formatNotificationTime(time.Now())
+		data.TriggerTime = formatNotificationTime(now)
 		if event.RecoverTime != nil {
 			data.RecoverTime = formatNotificationTime(*event.RecoverTime)
+			if !event.GmtCreate.IsZero() && event.RecoverTime.After(event.GmtCreate) {
+				data.Duration = formatNotificationDuration(event.RecoverTime.Sub(event.GmtCreate))
+			}
+		} else if !event.GmtCreate.IsZero() && now.After(event.GmtCreate) {
+			if d := now.Sub(event.GmtCreate); d >= time.Second {
+				data.Duration = formatNotificationDuration(d)
+			}
 		}
 	}
 	ruleLabels := map[string]string{}
@@ -159,10 +232,10 @@ func buildNotificationTemplateData(rule *model.AlertRule, event *model.AlertEven
 	// Priority: notification(none) > event > rule
 	data.Labels = labelmap.Merge(ruleLabels, eventLabels)
 	if data.FireTime == "" {
-		data.FireTime = formatNotificationTime(time.Now())
+		data.FireTime = formatNotificationTime(now)
 	}
 	if data.TriggerTime == "" {
-		data.TriggerTime = formatNotificationTime(time.Now())
+		data.TriggerTime = formatNotificationTime(now)
 	}
 	return data
 }
@@ -180,6 +253,153 @@ func formatNotificationTime(t time.Time) string {
 		return ""
 	}
 	return t.Local().Format(notificationTimeLayout)
+}
+
+// formatNotificationValue formats floating-point metric values cleanly (up to 2 decimals, or 4 for tiny values).
+func formatNotificationValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return raw
+	}
+	// Preserve integers without trailing decimals.
+	if f == math.Trunc(f) && math.Abs(f) < 1e15 {
+		return strconv.FormatInt(int64(f), 10)
+	}
+	precision := 2
+	if math.Abs(f) > 0 && math.Abs(f) < 0.01 {
+		precision = 4
+	}
+	formatted := strconv.FormatFloat(f, 'f', precision, 64)
+	formatted = strings.TrimRight(formatted, "0")
+	formatted = strings.TrimRight(formatted, ".")
+	if formatted == "-0" {
+		return "0"
+	}
+	return formatted
+}
+
+func formatNotificationResource(resourceType, resourceName, namespace string) string {
+	resourceType = strings.TrimSpace(resourceType)
+	resourceName = strings.TrimSpace(resourceName)
+	namespace = strings.TrimSpace(namespace)
+	if resourceType == "" && resourceName == "" && namespace == "" {
+		return ""
+	}
+	target := resourceName
+	if namespace != "" {
+		if target != "" {
+			if !strings.HasPrefix(target, namespace+"/") {
+				target = namespace + "/" + target
+			}
+		} else {
+			target = namespace
+		}
+	}
+	if resourceType != "" && target != "" {
+		return fmt.Sprintf("%s / %s", resourceType, target)
+	}
+	if target != "" {
+		return target
+	}
+	return resourceType
+}
+
+func formatNotificationDuration(d time.Duration) string {
+	if d < time.Second {
+		return ""
+	}
+	totalSeconds := int64(d.Seconds())
+	days := totalSeconds / 86400
+	hours := (totalSeconds % 86400) / 3600
+	minutes := (totalSeconds % 3600) / 60
+	seconds := totalSeconds % 60
+
+	var parts []string
+	if days > 0 {
+		parts = append(parts, fmt.Sprintf("%d天", days))
+	}
+	if hours > 0 {
+		parts = append(parts, fmt.Sprintf("%d小时", hours))
+	}
+	if minutes > 0 {
+		parts = append(parts, fmt.Sprintf("%d分", minutes))
+	}
+	if seconds > 0 || len(parts) == 0 {
+		parts = append(parts, fmt.Sprintf("%d秒", seconds))
+	}
+	return strings.Join(parts, "")
+}
+
+func sortedDisplayLabelKeys(labels map[string]string) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(labels))
+	for k, v := range labels {
+		k = strings.TrimSpace(k)
+		if k == "" || k == "__name__" || strings.TrimSpace(v) == "" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func formatNotificationLabels(labels map[string]string) string {
+	keys := sortedDisplayLabelKeys(labels)
+	if len(keys) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%s", k, strings.TrimSpace(labels[k])))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func parseAnnotationsMap(raw string) map[string]string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" {
+		return nil
+	}
+	out := map[string]string{}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func formatNotificationAnnotations(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" {
+		return ""
+	}
+	if m := parseAnnotationsMap(raw); len(m) > 0 {
+		keys := make([]string, 0, len(m))
+		for k, v := range m {
+			if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) == 0 {
+			return ""
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s: %s", k, strings.TrimSpace(m[k])))
+		}
+		return strings.Join(parts, "; ")
+	}
+	return raw
 }
 
 func parseLabelMap(raw string) map[string]string {

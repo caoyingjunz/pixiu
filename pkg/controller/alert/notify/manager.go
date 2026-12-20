@@ -108,6 +108,9 @@ func (n *Manager) enqueueForGroup(ctx context.Context, rule *model.AlertRule, ev
 			"content":     buildBatchContent(rule, events, recovered),
 			"severity":    batchSeverity(events, pending.Severity, event.Severity),
 		}
+		if channel.ChannelType == model.AlertNotifyChannelFeishu {
+			updates["extension"] = attachChannelCardExtension(channel, extension, rule, events, recovered)
+		}
 		updErr := n.factory.Alert().Notification().Update(ctx, pending.Id, pending.ResourceVersion, updates)
 		if updErr == nil {
 			klog.V(2).Infof("appended event(%d) to alert notification batch(%d) group(%s), event_count=%d",
@@ -131,7 +134,7 @@ func (n *Manager) enqueueForGroup(ctx context.Context, rule *model.AlertRule, ev
 		Title:       buildBatchTitle(rule, events, recovered),
 		Content:     buildBatchContent(rule, events, recovered),
 		Status:      model.AlertNotificationStatusPending,
-		Extension:   extension,
+		Extension:   attachChannelCardExtension(channel, extension, rule, events, recovered),
 		Severity:    event.Severity,
 		Labels:      labelmap.BuildNotification(rule, event, nil),
 		ChannelName: channel.Name,
@@ -141,6 +144,70 @@ func (n *Manager) enqueueForGroup(ctx context.Context, rule *model.AlertRule, ev
 		ScheduledAt: &scheduledAt,
 	})
 	return err
+}
+
+func buildFeishuAlertCardData(rule *model.AlertRule, events []model.AlertEvent, recovered bool) *FeishuAlertCardData {
+	if len(events) == 0 {
+		return nil
+	}
+	if len(events) == 1 {
+		data := buildNotificationTemplateData(rule, &events[0], recovered)
+		return &FeishuAlertCardData{
+			RuleId:            data.RuleId,
+			RuleName:          data.RuleName,
+			EventId:           data.EventId,
+			EventCount:        1,
+			Description:       data.Description,
+			Severity:          data.Severity,
+			IsRecovered:       data.IsRecovered,
+			Value:             data.Value,
+			RecoverValue:      data.RecoverValue,
+			Expr:              data.Expr,
+			ResourceType:      data.ResourceType,
+			ResourceName:      data.ResourceName,
+			ResourceNamespace: data.ResourceNamespace,
+			FireTime:          data.FireTime,
+			TriggerTime:       data.TriggerTime,
+			RecoverTime:       data.RecoverTime,
+			Duration:          data.Duration,
+			NotifyCount:       data.NotifyCount,
+			Labels:            data.Labels,
+			Annotations:       data.Annotations,
+			CustomTemplate:    rule != nil && strings.TrimSpace(rule.NotifyTemplate) != "",
+		}
+	}
+
+	ruleID := events[0].RuleId
+	ruleName := events[0].RuleName
+	description := ""
+	if rule != nil {
+		if rule.Id != 0 {
+			ruleID = rule.Id
+		}
+		if strings.TrimSpace(rule.Name) != "" {
+			ruleName = rule.Name
+		}
+		description = strings.TrimSpace(rule.Description)
+	}
+	return &FeishuAlertCardData{
+		RuleId:            ruleID,
+		RuleName:          ruleName,
+		EventCount:        len(events),
+		Description:       description,
+		Severity:          formatNotificationSeverity(batchSeverity(events, 0, 0)),
+		IsRecovered:       recovered,
+		ResourceNamespace: events[0].ResourceNamespace,
+		CustomTemplate:    rule != nil && strings.TrimSpace(rule.NotifyTemplate) != "",
+	}
+}
+
+func attachChannelCardExtension(channel *model.AlertChannel, baseExtension string, rule *model.AlertRule, events []model.AlertEvent, recovered bool) string {
+	if channel == nil || channel.ChannelType != model.AlertNotifyChannelFeishu {
+		return baseExtension
+	}
+	ext := parseFeishuNotificationExtension(baseExtension)
+	ext.Card = buildFeishuAlertCardData(rule, events, recovered)
+	return marshalNotificationExtension(ext)
 }
 
 // loadBatchEvents 按事件 ID 顺序加载批次内事件（拉不到的事件跳过，当前事件缺失时用入参兜底）。

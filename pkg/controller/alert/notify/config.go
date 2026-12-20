@@ -49,8 +49,33 @@ type WebhookNotificationExtension struct {
 	Headers map[string]string `json:"headers"`
 }
 
+type FeishuAlertCardData struct {
+	RuleId            int64             `json:"rule_id,omitempty"`
+	RuleName          string            `json:"rule_name,omitempty"`
+	EventId           int64             `json:"event_id,omitempty"`
+	EventCount        int               `json:"event_count,omitempty"`
+	Description       string            `json:"description,omitempty"`
+	Severity          string            `json:"severity,omitempty"`
+	IsRecovered       bool              `json:"is_recovered,omitempty"`
+	Value             string            `json:"value,omitempty"`
+	RecoverValue      string            `json:"recover_value,omitempty"`
+	Expr              string            `json:"expr,omitempty"`
+	ResourceType      string            `json:"resource_type,omitempty"`
+	ResourceName      string            `json:"resource_name,omitempty"`
+	ResourceNamespace string            `json:"resource_namespace,omitempty"`
+	FireTime          string            `json:"fire_time,omitempty"`
+	TriggerTime       string            `json:"trigger_time,omitempty"`
+	RecoverTime       string            `json:"recover_time,omitempty"`
+	Duration          string            `json:"duration,omitempty"`
+	NotifyCount       int               `json:"notify_count,omitempty"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	Annotations       string            `json:"annotations,omitempty"`
+	CustomTemplate    bool              `json:"custom_template,omitempty"`
+}
+
 type FeishuNotificationExtension struct {
-	Secret string `json:"secret"`
+	Secret string               `json:"secret"`
+	Card   *FeishuAlertCardData `json:"card,omitempty"`
 }
 
 func parseNotifyChannelIDs(raw string) []int64 {

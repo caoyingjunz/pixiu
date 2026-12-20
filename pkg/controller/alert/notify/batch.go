@@ -120,14 +120,25 @@ func batchSeverity(events []model.AlertEvent, fallback, current model.AlertSever
 }
 
 func buildBatchTitle(rule *model.AlertRule, events []model.AlertEvent, recovered bool) string {
-	_ = recovered
-	if rule == nil {
-		return "未知规则"
+	if len(events) == 1 {
+		return buildNotificationTitle(rule, &events[0], recovered)
+	}
+	ruleName := "未知规则"
+	if rule != nil && strings.TrimSpace(rule.Name) != "" {
+		ruleName = rule.Name
+	} else if len(events) > 0 && strings.TrimSpace(events[0].RuleName) != "" {
+		ruleName = events[0].RuleName
 	}
 	if len(events) > 1 {
-		return fmt.Sprintf("%s (%d 个实例)", rule.Name, len(events))
+		if recovered {
+			return fmt.Sprintf("[恢复] %s (%d 个实例)", ruleName, len(events))
+		}
+		if sev := formatNotificationSeverity(batchSeverity(events, 0, 0)); sev != "" {
+			return fmt.Sprintf("[告警][%s] %s (%d 个实例)", sev, ruleName, len(events))
+		}
+		return fmt.Sprintf("[告警] %s (%d 个实例)", ruleName, len(events))
 	}
-	return rule.Name
+	return buildNotificationTitle(rule, nil, recovered)
 }
 
 // buildBatchContent 构造通知内容：单事件保持原有文案/模板行为不变，多事件按聚合文案输出。
@@ -167,7 +178,7 @@ func defaultBatchNotificationContent(rule *model.AlertRule, events []model.Alert
 	if recovered {
 		b.WriteString(fmt.Sprintf("规则 %s 已恢复，共 %d 个实例：\n", ruleName, len(events)))
 		for i := range events {
-			b.WriteString(fmt.Sprintf("%d. %s 恢复值: %s", i+1, formatEventResource(&events[i]), events[i].RecoverValue))
+			b.WriteString(fmt.Sprintf("%d. %s 恢复值: %s", i+1, formatEventResource(&events[i]), formatNotificationValue(events[i].RecoverValue)))
 			if i < len(events)-1 {
 				b.WriteByte('\n')
 			}
@@ -177,7 +188,7 @@ func defaultBatchNotificationContent(rule *model.AlertRule, events []model.Alert
 
 	b.WriteString(fmt.Sprintf("规则 %s 触发，共 %d 个实例：\n", ruleName, len(events)))
 	for i := range events {
-		b.WriteString(fmt.Sprintf("%d. %s 当前值: %s，条件: %s", i+1, formatEventResource(&events[i]), events[i].TriggerValue, events[i].TriggerExpr))
+		b.WriteString(fmt.Sprintf("%d. %s 当前值: %s，条件: %s", i+1, formatEventResource(&events[i]), formatNotificationValue(events[i].TriggerValue), events[i].TriggerExpr))
 		if i < len(events)-1 {
 			b.WriteByte('\n')
 		}
@@ -189,7 +200,7 @@ func formatEventResource(event *model.AlertEvent) string {
 	if event == nil {
 		return ""
 	}
-	if ns := strings.TrimSpace(event.ResourceNamespace); ns != "" {
+	if ns := strings.TrimSpace(event.ResourceNamespace); ns != "" && !strings.HasPrefix(event.ResourceName, ns+"/") {
 		return ns + "/" + event.ResourceName
 	}
 	return event.ResourceName

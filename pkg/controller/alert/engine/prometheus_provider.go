@@ -506,21 +506,57 @@ func metricSampleFromLabels(labels map[string]string, value string) MetricSample
 
 func inferResource(labels map[string]string) (resourceType, resourceName string) {
 	switch {
+	case labels["channel"] != "":
+		name := labels["channel"]
+		if acct := strings.TrimSpace(labels["account"]); acct != "" {
+			name = name + "(" + acct + ")"
+		}
+		return "channel", truncateResourceName(name)
 	case labels["pod"] != "":
-		return "pod", labels["pod"]
-	case labels["node"] != "":
-		return "node", labels["node"]
+		name := labels["pod"]
+		if ns := strings.TrimSpace(labels["namespace"]); ns != "" {
+			name = ns + "/" + name
+		}
+		if c := strings.TrimSpace(labels["container"]); c != "" {
+			name = name + "/" + c
+		}
+		return "pod", truncateResourceName(name)
 	case labels["deployment"] != "":
-		return "deployment", labels["deployment"]
+		name := labels["deployment"]
+		if ns := strings.TrimSpace(labels["namespace"]); ns != "" {
+			name = ns + "/" + name
+		}
+		return "deployment", truncateResourceName(name)
 	case labels["container"] != "":
-		return "container", labels["container"]
+		return "container", truncateResourceName(labels["container"])
+	case labels["node"] != "":
+		return "node", truncateResourceName(appendSubResourceQualifier(labels["node"], labels))
 	case labels["instance"] != "":
-		return "instance", labels["instance"]
+		return "instance", truncateResourceName(appendSubResourceQualifier(labels["instance"], labels))
 	case labels["job"] != "":
-		return "job", labels["job"]
+		return "job", truncateResourceName(appendSubResourceQualifier(labels["job"], labels))
 	default:
-		return "series", labelsFingerprint(labels)
+		return "series", truncateResourceName(labelsFingerprint(labels))
 	}
+}
+
+// appendSubResourceQualifier disambiguates multiple Prometheus series exported by the same node/instance/job
+// (e.g. different disks/mountpoints, network devices, or custom business dimensions).
+func appendSubResourceQualifier(base string, labels map[string]string) string {
+	for _, key := range []string{"mountpoint", "device", "service", "target", "site", "account"} {
+		if val := strings.TrimSpace(labels[key]); val != "" {
+			return base + ":" + key + "=" + val
+		}
+	}
+	return base
+}
+
+func truncateResourceName(name string) string {
+	const maxLen = 250
+	if len(name) <= maxLen {
+		return name
+	}
+	return name[:maxLen]
 }
 
 func labelsFingerprint(labels map[string]string) string {
