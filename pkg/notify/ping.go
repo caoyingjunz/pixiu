@@ -63,7 +63,7 @@ func PingChannel(ctx context.Context, factory db.ShareDaoFactory, channelType mo
 		sender := New(factory)
 		return sender.Send(ctx, &Message{Channel: channelType, Receiver: strings.Join(to, ","),
 			Extension: marshalExtension(EmailNotificationExtension{EmailID: cfg.EmailID}),
-			Title: pingSubject, Content: pingContent()})
+			Title:     pingSubject, Content: pingContent()})
 	default:
 		return fmt.Errorf("不支持的渠道类型: %d", channelType)
 	}
