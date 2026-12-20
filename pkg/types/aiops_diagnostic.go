@@ -70,4 +70,9 @@ type AiopsDiagnosticIssue struct {
 type AiopsDiagnosticDetail struct {
 	Report *AiopsDiagnosticReport `json:"report"`
 	Issues []AiopsDiagnosticIssue `json:"issues"`
+
+	// 巡检任务报告会附带匹配到的巡检智能体运行结论（Markdown）。
+	AgentRunId  int64  `json:"agent_run_id,omitempty"`
+	AgentStatus string `json:"agent_status,omitempty"`
+	AgentOutput string `json:"agent_output,omitempty"`
 }

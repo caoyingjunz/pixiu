@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-contrib/requestid"
 	"github.com/gin-gonic/gin"
@@ -137,10 +138,86 @@ func (c *controller) Get(ctx context.Context, reportId int64) (*types.AiopsDiagn
 	for i := range rows {
 		issues = append(issues, *issueToType(&rows[i]))
 	}
-	return &types.AiopsDiagnosticDetail{
+	detail := &types.AiopsDiagnosticDetail{
 		Report: reportToType(report),
 		Issues: issues,
-	}, nil
+	}
+	c.attachAgentConclusion(ctx, detail, report)
+	return detail, nil
+}
+
+// attachAgentConclusion matches the inspection agent run for an inspection
+// task report (same trigger_ref, scenario=inspection) and attaches its
+// Markdown conclusion. Matching failures are logged and never fail the detail
+// request; non-task reports are left untouched.
+func (c *controller) attachAgentConclusion(ctx context.Context, detail *types.AiopsDiagnosticDetail, report *model.AiopsInspectionReport) {
+	if detail == nil || report == nil {
+		return
+	}
+	if report.TriggerType != "inspection" || report.TaskId <= 0 || strings.TrimSpace(report.TraceId) == "" {
+		return
+	}
+	runs, err := c.factory.Aiops().AgentRun().List(ctx,
+		db.WithAiopsRunTriggerRef(report.TraceId),
+		db.WithAiopsAgentScenario(model.AgentScenarioInspection),
+		db.WithOrderByDesc(),
+		db.WithLimit(50),
+	)
+	if err != nil {
+		klog.Warningf("failed to list inspection agent runs for report(%d): %v", report.Id, err)
+		return
+	}
+	run := pickAgentRunForReport(runs, report)
+	if run == nil {
+		return
+	}
+	detail.AgentRunId = run.Id
+	detail.AgentStatus = run.Status
+	detail.AgentOutput = run.OutputText
+}
+
+// pickAgentRunForReport selects the inspection agent run that belongs to the
+// given report. Multiple runs may share the same daily trigger_ref (e.g.
+// scheduled run plus manual runs), so the run whose started_at is closest to
+// the report's finished_at wins; ties or missing timestamps fall back to the
+// latest run by id. An empty output_text does not disqualify a candidate
+// (the run may still be running or failed).
+func pickAgentRunForReport(runs []model.AiopsAgentRun, report *model.AiopsInspectionReport) *model.AiopsAgentRun {
+	if len(runs) == 0 {
+		return nil
+	}
+	var latest *model.AiopsAgentRun
+	for i := range runs {
+		run := &runs[i]
+		if latest == nil || run.Id > latest.Id {
+			latest = run
+		}
+	}
+	if report == nil || report.FinishedAt == nil {
+		return latest
+	}
+	var (
+		closest     *model.AiopsAgentRun
+		closestDiff time.Duration
+	)
+	for i := range runs {
+		run := &runs[i]
+		if run.StartedAt == nil {
+			continue
+		}
+		diff := run.StartedAt.Sub(*report.FinishedAt)
+		if diff < 0 {
+			diff = -diff
+		}
+		if closest == nil || diff < closestDiff || (diff == closestDiff && run.Id > closest.Id) {
+			closest = run
+			closestDiff = diff
+		}
+	}
+	if closest != nil {
+		return closest
+	}
+	return latest
 }
 
 func canReadReport(user *model.User, report *model.AiopsInspectionReport) bool {

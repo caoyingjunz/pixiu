@@ -156,7 +156,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 **链 C：每日巡检（巡检任务驱动）**
 
-巡检任务存储在 `aiops_inspection_tasks`（每任务 = 名称 + 单集群 `cluster_id`/`cluster_name` + 每日执行时间 `daily_time` HH:MM + `enabled` + 归属 `user_id`/`user_name` + `last_run_at`），由 `/pixiu/aiops/inspection-tasks` CRUD 管理。`jobmanager` 中 `aiops-inspection-task-scheduler` 任务每分钟（`* * * * *`）扫描启用任务 → 对 `daily_time == 当前 HH:MM` 且当日尚未执行的任务：先更新 `last_run_at` 再异步派发（同任务 in-flight 去重，每任务每日最多触发一次，服务器本地时区）→ `InspectionRunner.RunTask`：加载任务归属用户并以该用户上下文（经 `clusteraccess.Authorize` 校验集群权限）对任务指定集群调用 `diagnosticengine.Run`（`TriggerType="inspection"`，`TraceId="inspection:<taskId>:<YYYY-MM-DD>"`，`TaskId=task.Id`，报告落库含 `task_id`）→ 生成单集群摘要 `extraContext`（确定性诊断失败时该行写「确定性诊断失败」）→ `Agent.RunBuiltin(ctx, "inspection", prompt, "cron", triggerRef, extraContext)`。无巡检任务时不触发任何巡检。手动立即执行：`POST /pixiu/aiops/inspection-tasks/:taskId/run`（root/admin 或归属者，越权 404；忽略 `enabled`，停用任务也可执行）：先同步更新 `last_run_at = now`，再异步调用同一 `InspectionRunner.RunTask` 执行链（控制器内 in-flight map 守卫，同一任务手动执行进行中再次触发返回 409）；因与定时任务共享 `last_run_at` 且按日防重，同一任务当天手动执行后当天定时触发会被 `inspectionTaskDue` 跳过；手动执行产生的报告/运行记录仍按 inspection 链路落库并带 `task_id`，可在智能诊断与智能体运行记录查看。巡检任务列表「查看」复用现有诊断接口：先 `GET /pixiu/aiops/diagnostics?task_id=<taskId>` 取该任务的执行记录（按 id 倒序），再 `GET /pixiu/aiops/diagnostics/:reportId` 取问题清单。
+巡检任务存储在 `aiops_inspection_tasks`（每任务 = 名称 + 单集群 `cluster_id`/`cluster_name` + 每日执行时间 `daily_time` HH:MM + `enabled` + 归属 `user_id`/`user_name` + `last_run_at`），由 `/pixiu/aiops/inspection-tasks` CRUD 管理。`jobmanager` 中 `aiops-inspection-task-scheduler` 任务每分钟（`* * * * *`）扫描启用任务 → 对 `daily_time == 当前 HH:MM` 且当日尚未执行的任务：先更新 `last_run_at` 再异步派发（同任务 in-flight 去重，每任务每日最多触发一次，服务器本地时区）→ `InspectionRunner.RunTask`：加载任务归属用户并以该用户上下文（经 `clusteraccess.Authorize` 校验集群权限）对任务指定集群调用 `diagnosticengine.Run`（`TriggerType="inspection"`，`TraceId="inspection:<taskId>:<YYYY-MM-DD>"`，`TaskId=task.Id`，报告落库含 `task_id`）→ 生成单集群摘要 `extraContext`（确定性诊断失败时该行写「确定性诊断失败」）→ `Agent.RunBuiltin(ctx, "inspection", prompt, "cron", triggerRef, extraContext)`。无巡检任务时不触发任何巡检。手动立即执行：`POST /pixiu/aiops/inspection-tasks/:taskId/run`（root/admin 或归属者，越权 404；忽略 `enabled`，停用任务也可执行）：先同步更新 `last_run_at = now`，再异步调用同一 `InspectionRunner.RunTask` 执行链（控制器内 in-flight map 守卫，同一任务手动执行进行中再次触发返回 409）；因与定时任务共享 `last_run_at` 且按日防重，同一任务当天手动执行后当天定时触发会被 `inspectionTaskDue` 跳过；手动执行产生的报告/运行记录仍按 inspection 链路落库并带 `task_id`，可在智能诊断与智能体运行记录查看。巡检任务列表「查看」复用现有诊断接口：先 `GET /pixiu/aiops/diagnostics?task_id=<taskId>` 取该任务的执行记录（按 id 倒序），再 `GET /pixiu/aiops/diagnostics/:reportId` 取问题清单；对巡检任务报告详情还会按 `trigger_ref = report.trace_id`、场景 `inspection`、开始时间与报告结束时间最接近（并列/缺时间回退最新 id）匹配一次 `aiops_agent_runs`，附带 `agent_run_id` / `agent_status` / `agent_output`（巡检智能体 Markdown 结论）。
 
 **链 D：告警事件分析**
 
@@ -785,7 +785,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | --- | --- | --- |
 | POST | `/pixiu/aiops/diagnostics` | 触发确定性诊断（body：`cluster` 必填，`namespace` / `kind` / `name` 可选）；失败时若已生成失败报告仍返回 `Result` 并置失败 |
 | GET | `/pixiu/aiops/diagnostics` | 报告列表（分页、`cluster_name` / `task_id` 过滤（`task_id=0` 或未传不过滤）；非 root/admin 仅自己；root/admin 支持 `user_id` 过滤） |
-| GET | `/pixiu/aiops/diagnostics/:reportId` | 报告详情（含 issues；报告含 `task_id` 关联巡检任务，0 表示非任务触发） |
+| GET | `/pixiu/aiops/diagnostics/:reportId` | 报告详情（含 issues；报告含 `task_id` 关联巡检任务，0 表示非任务触发）；巡检任务报告会附带匹配的巡检智能体运行结论 `agent_run_id` / `agent_status` / `agent_output`（按 `trigger_ref=report.trace_id` + 场景 `inspection` + 开始时间最接近报告结束时间匹配，查询失败仅告警不影响详情） |
 | POST | `/pixiu/aiops/inspection-tasks` | 创建巡检任务（body：`name` 必填，`cluster` 必填且需 `clusteraccess.Authorize` 校验存在与访问权限，`daily_time` 必填 `HH:MM`，`enabled` 可选默认 true）；归属当前用户 |
 | GET | `/pixiu/aiops/inspection-tasks` | 巡检任务列表（分页、`cluster_name` / `enabled` 过滤；root/admin 可见全部，普通用户仅自己） |
 | GET | `/pixiu/aiops/inspection-tasks/:taskId` | 巡检任务详情（root/admin 或归属者，越权 404） |
@@ -816,7 +816,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `/aiops/mcp-servers` | `AiMcpServers` | `aiops-mcp-servers/` | MCP 服务 | CRUD（`StandardFormDialog` 标准模板）、同步、工具抽屉（标准小表格）、删除确认、`StatusText`、状态筛选默认「全部状态」 |
 | `/aiops/approvals` | `AiApprovals` | `aiops-approvals/` | 审批中心 | 审批列表、通过/拒绝（`StandardFormDialog` 填意见）、`StatusText` |
 | `/aiops/diagnostics` | `AiDiagnostics` | `aiops-diagnostics/` | 智能诊断 | `isHide: true`；触发弹窗（cluster/namespace/kind/name）、报告列表、详情抽屉（summary + issues）、`StatusText` |
-| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 巡检任务 | 菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选）、立即执行（确认后 `POST /inspection-tasks/:taskId/run`）、查看执行结果抽屉（按 `task_id` 拉取该任务执行记录并复用诊断报告详情展示 summary + issues，可切换历史执行记录）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
+| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 巡检任务 | 菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选）、立即执行（确认后 `POST /inspection-tasks/:taskId/run`）、查看执行结果抽屉（按 `task_id` 拉取该任务执行记录并复用诊断报告详情，可切换历史执行记录；升级为总览=健康等级 + 严重度环图/图例筛选 + 执行信息，巡检结论=渲染 `agent_output` Markdown，异常明细=类型筛选 + 搜索 + 问题卡片）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
 | `/aiops/rca` | `AiRca` | `aiops-rca/` | 根因分析 | `isHide: true`；发起分析弹窗、报告列表、详情（conclusion / root_cause / evidence_chain / timeline / confidence）、`StatusText` |
 
 空态统一使用 `ClusterTableEmpty`；状态展示统一 `StatusText`。
