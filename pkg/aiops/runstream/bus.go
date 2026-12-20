@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package runstream provides an in-process event hub for live inspection
+// Package runstream provides an in-process event bus for live inspection
 // execution progress. Events are keyed by diagnostic report id so clients can
 // subscribe to an execution instance and receive both buffered events and
 // newly emitted ones.
@@ -40,9 +40,9 @@ type streamState struct {
 	done   bool
 }
 
-// Hub stores per-report event streams and broadcasts new events to live
+// Bus stores per-report event streams and broadcasts new events to live
 // subscribers.
-type Hub struct {
+type Bus struct {
 	mu        sync.Mutex
 	streams   map[int64]*streamState
 	ttl       time.Duration
@@ -58,45 +58,45 @@ type Subscription struct {
 	Cancel func()
 }
 
-// NewHub creates a Hub with the given completed-stream retention and event
+// NewBus creates a Bus with the given completed-stream retention and event
 // buffer cap. Non-positive values fall back to defaults.
-func NewHub(ttl time.Duration, maxEvents int) *Hub {
+func NewBus(ttl time.Duration, maxEvents int) *Bus {
 	if ttl <= 0 {
 		ttl = defaultTTL
 	}
 	if maxEvents <= 0 {
 		maxEvents = defaultMaxEvents
 	}
-	return &Hub{
+	return &Bus{
 		streams:   make(map[int64]*streamState),
 		ttl:       ttl,
 		maxEvents: maxEvents,
 	}
 }
 
-var defaultHub = NewHub(defaultTTL, defaultMaxEvents)
+var defaultBus = NewBus(defaultTTL, defaultMaxEvents)
 
 // Start creates (or replaces) an active stream for the report id.
-func Start(reportID int64) { defaultHub.Start(reportID) }
+func Start(reportID int64) { defaultBus.Start(reportID) }
 
 // Publish appends an event to the report stream and notifies subscribers.
-func Publish(reportID int64, ev *types.AiopsStreamEvent) { defaultHub.Publish(reportID, ev) }
+func Publish(reportID int64, ev *types.AiopsStreamEvent) { defaultBus.Publish(reportID, ev) }
 
 // Finish closes the report stream and schedules cleanup after the TTL.
-func Finish(reportID int64) { defaultHub.Finish(reportID) }
+func Finish(reportID int64) { defaultBus.Finish(reportID) }
 
 // Subscribe returns a snapshot of the report stream, or nil when none exists.
-func Subscribe(reportID int64) *Subscription { return defaultHub.Subscribe(reportID) }
+func Subscribe(reportID int64) *Subscription { return defaultBus.Subscribe(reportID) }
 
-func (h *Hub) Start(reportID int64) {
+func (b *Bus) Start(reportID int64) {
 	if reportID <= 0 {
 		return
 	}
-	h.mu.Lock()
-	old := h.streams[reportID]
+	b.mu.Lock()
+	old := b.streams[reportID]
 	st := &streamState{subs: make(map[chan *types.AiopsStreamEvent]struct{})}
-	h.streams[reportID] = st
-	h.mu.Unlock()
+	b.streams[reportID] = st
+	b.mu.Unlock()
 	if old != nil {
 		old.closeSubscribers()
 	}
@@ -115,17 +115,17 @@ func (s *streamState) closeSubscribers() {
 	s.subs = make(map[chan *types.AiopsStreamEvent]struct{})
 }
 
-func (h *Hub) Publish(reportID int64, ev *types.AiopsStreamEvent) {
+func (b *Bus) Publish(reportID int64, ev *types.AiopsStreamEvent) {
 	if reportID <= 0 || ev == nil {
 		return
 	}
-	h.mu.Lock()
-	st := h.streams[reportID]
+	b.mu.Lock()
+	st := b.streams[reportID]
 	if st == nil {
 		st = &streamState{subs: make(map[chan *types.AiopsStreamEvent]struct{})}
-		h.streams[reportID] = st
+		b.streams[reportID] = st
 	}
-	h.mu.Unlock()
+	b.mu.Unlock()
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -133,9 +133,9 @@ func (h *Hub) Publish(reportID int64, ev *types.AiopsStreamEvent) {
 		return
 	}
 	st.events = append(st.events, ev)
-	if len(st.events) > h.maxEvents {
-		excess := len(st.events) - h.maxEvents
-		trimmed := make([]*types.AiopsStreamEvent, h.maxEvents)
+	if len(st.events) > b.maxEvents {
+		excess := len(st.events) - b.maxEvents
+		trimmed := make([]*types.AiopsStreamEvent, b.maxEvents)
 		copy(trimmed, st.events[excess:])
 		st.events = trimmed
 	}
@@ -147,13 +147,13 @@ func (h *Hub) Publish(reportID int64, ev *types.AiopsStreamEvent) {
 	}
 }
 
-func (h *Hub) Finish(reportID int64) {
+func (b *Bus) Finish(reportID int64) {
 	if reportID <= 0 {
 		return
 	}
-	h.mu.Lock()
-	st := h.streams[reportID]
-	h.mu.Unlock()
+	b.mu.Lock()
+	st := b.streams[reportID]
+	b.mu.Unlock()
 	if st == nil {
 		return
 	}
@@ -169,10 +169,10 @@ func (h *Hub) Finish(reportID int64) {
 	st.subs = make(map[chan *types.AiopsStreamEvent]struct{})
 	st.mu.Unlock()
 
-	time.AfterFunc(h.ttl, func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		current := h.streams[reportID]
+	time.AfterFunc(b.ttl, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		current := b.streams[reportID]
 		if current != st {
 			return
 		}
@@ -180,18 +180,18 @@ func (h *Hub) Finish(reportID int64) {
 		removable := st.done && len(st.subs) == 0
 		st.mu.Unlock()
 		if removable {
-			delete(h.streams, reportID)
+			delete(b.streams, reportID)
 		}
 	})
 }
 
-func (h *Hub) Subscribe(reportID int64) *Subscription {
+func (b *Bus) Subscribe(reportID int64) *Subscription {
 	if reportID <= 0 {
 		return nil
 	}
-	h.mu.Lock()
-	st := h.streams[reportID]
-	h.mu.Unlock()
+	b.mu.Lock()
+	st := b.streams[reportID]
+	b.mu.Unlock()
 	if st == nil {
 		return nil
 	}

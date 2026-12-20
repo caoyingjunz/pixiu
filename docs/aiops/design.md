@@ -127,7 +127,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | 护栏 | `pkg/aiops/guard/guard.go` | 脱敏、不可信内容包裹、注入检测 |
 | 确定性诊断 | `pkg/aiops/analyzer/`（`types.go` / `collect.go` / `analyzers.go` / `production_analyzers.go` / `golden.go`） | 快照采集、13 个规则分析器、golden cases（`golden.go`） |
 | 诊断编排 | `pkg/aiops/diagnostic/run.go` | 集群解析与授权、采集、分析、报告/问题落库 |
-| 实时事件流 | `pkg/aiops/runstream/hub.go` | 进程内按 reportId 缓冲/广播巡检执行事件（完成后 TTL 5 分钟保留回放；单实例内存） |
+| 实时事件流 | `pkg/aiops/runstream/bus.go` | 进程内按 reportId 缓冲/广播巡检执行事件（完成后 TTL 5 分钟保留回放；单实例内存） |
 | RCA 解析 | `pkg/aiops/rca/parse.go` | 从模型文本中解析 JSON/回退文本为结论、根因、证据链、时间线与置信度 |
 | 业务控制器 | `pkg/controller/aiops/{provider,account,conversation,agent,approval,mcpserver,diagnostic,inspectiontask,rca}`、`respond.go` | 各资源 CRUD、运行、审批、诊断、巡检任务、RCA 与流式对话 |
 | 触发适配 | `pkg/controller/aiops/scenario/`、`pkg/jobmanager/inspection.go`、`pkg/controller/alert/engine/` | 巡检 runner 与任务调度、告警事件分析器与事件回调 |
