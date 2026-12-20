@@ -69,7 +69,7 @@ func Catalog() []Definition {
 		{Code: "aiops.mcpServers", ParentCode: "aiops", Title: "MCP 服务", Path: "/aiops/mcp-servers", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/mcp-servers"}},
 		{Code: "aiops.approvals", ParentCode: "aiops", Title: "审批中心", Path: "/aiops/approvals", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/approvals"}},
 		{Code: "aiops.diagnostics", ParentCode: "aiops", Title: "智能诊断", Path: "/aiops/diagnostics", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/diagnostics"}},
-		{Code: "aiops.inspectionTasks", ParentCode: "aiops", Title: "巡检任务", Path: "/aiops/inspection-tasks", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/inspection-tasks"}},
+		{Code: "aiops.inspectionTasks", ParentCode: "aiops", Title: "智能巡检", Path: "/aiops/inspection-tasks", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/inspection-tasks"}},
 		{Code: "aiops.rca", ParentCode: "aiops", Title: "根因分析", Path: "/aiops/rca", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/rca"}},
 		{Code: "aiops.conversations", ParentCode: "aiops", Title: "对话记录", Path: "/aiops/conversations", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/conversations"}},
 

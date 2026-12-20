@@ -29,7 +29,7 @@ v2 设计稿（2026-12-15，基线 `master@65c7df68`）描述的是目标方案�
 | 自动触发 | 巡检任务调度（`aiops_inspection_tasks`，每任务绑定单集群 + 每日 `HH:MM`，无任务则不巡检）与告警事件分析钩子（事件创建后异步触发，冷却默认 600 秒） |
 | 根因分析（RCA） | 独立 `POST /pixiu/aiops/rca`，构造上下文调用内置 `rca` 智能体，解析 JSON 结论并合并工具证据链/时间线 |
 | 审批与护栏 | 审批策略 + 审批中心 API + Runtime 轮询等待与令牌消费；工具输出脱敏/防注入包裹（`aiops_guard` 默认开启） |
-| 前端 | pixiu-ui 8 个页面路由（菜单可见：模型配置 / 智能体 / 对话记录 / MCP 服务 / 审批中心 / 巡检任务；隐藏入口：智能诊断 / 根因分析 `isHide`）+ 全局浮窗助手 `art-aiops-assistant` |
+| 前端 | pixiu-ui 8 个页面路由（菜单可见：模型配置 / 智能体 / 对话记录 / 智能巡检 / MCP 服务 / 审批中心；隐藏入口：智能诊断 / 根因分析 `isHide`）+ 全局浮窗助手 `art-aiops-assistant` |
 | 测试现状 | 仓库不提交 `*_test.go`（临时验证测试跑通后删除）；`pkg/aiops/analyzer` 提供 13 个 golden cases（`golden.go`，验证时临时调用 `RunGoldenCases()`）；`pkg/aiops`、`pkg/controller/aiops`、`api/server/router/aiops` 无 `*_test.go`；前端有 3 个 vitest spec 文件 |
 
 相对 v2 的关键校正（详见第 15 节）：
@@ -824,7 +824,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `/aiops/mcp-servers` | `AiMcpServers` | `aiops-mcp-servers/` | MCP 服务 | CRUD（`StandardFormDialog` 标准模板）、同步、工具抽屉（标准小表格）、删除确认、`StatusText`、状态筛选默认「全部状态」 |
 | `/aiops/approvals` | `AiApprovals` | `aiops-approvals/` | 审批中心 | 审批列表、通过/拒绝（`StandardFormDialog` 填意见）、`StatusText` |
 | `/aiops/diagnostics` | `AiDiagnostics` | `aiops-diagnostics/` | 智能诊断 | `isHide: true`；触发弹窗（cluster/namespace/kind/name）、报告列表、详情抽屉（summary + issues）、`StatusText` |
-| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 巡检任务 | 菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选；最近巡检状态列 `last_risk_level`：高风险/需关注/基本健康/健康/执行失败/未执行）、立即执行（确认后 `POST /inspection-tasks/:taskId/run`）、「巡检结果」抽屉（按 `task_id` 拉取该任务执行记录并复用诊断报告详情，可切换历史执行记录；总览=健康等级 + 严重度统计格筛选 + 执行信息/执行记录切换，巡检结论=生成中订阅 SSE 实时过程时间线 + delta 逐字 Markdown（`agent_output` 落库后收口），异常明细=类型 chips 筛选 + 搜索 + 问题卡片，全卡片直角 + 暗色主题适配）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
+| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 智能巡检 | 菜单标题「智能巡检」（页面内操作/弹窗仍用「巡检任务」语义；路由/菜单码不变）；菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选；最近巡检状态列 `last_risk_level`：高风险/需关注/基本健康/健康/执行失败/未执行）、立即执行（确认后 `POST /inspection-tasks/:taskId/run`）、「巡检结果」抽屉（按 `task_id` 拉取该任务执行记录并复用诊断报告详情，可切换历史执行记录；总览=健康等级 + 严重度统计格筛选 + 执行信息/执行记录切换，巡检结论=生成中订阅 SSE 实时过程时间线 + delta 逐字 Markdown（`agent_output` 落库后收口），异常明细=类型 chips 筛选 + 搜索 + 问题卡片，全卡片直角 + 暗色主题适配）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
 | `/aiops/rca` | `AiRca` | `aiops-rca/` | 根因分析 | `isHide: true`；发起分析弹窗、报告列表、详情（conclusion / root_cause / evidence_chain / timeline / confidence）、`StatusText` |
 
 空态统一使用 `ClusterTableEmpty`；状态展示统一 `StatusText`。
