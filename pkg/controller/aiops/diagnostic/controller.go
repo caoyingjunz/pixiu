@@ -30,6 +30,7 @@ import (
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	diagnosticengine "github.com/caoyingjunz/pixiu/pkg/aiops/diagnostic"
+	"github.com/caoyingjunz/pixiu/pkg/aiops/runstream"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -40,6 +41,7 @@ type Interface interface {
 	Trigger(ctx context.Context, req *types.CreateDiagnosticRequest) (*types.AiopsDiagnosticDetail, error)
 	List(ctx context.Context, listOption types.ListOptions) (interface{}, error)
 	Get(ctx context.Context, reportId int64) (*types.AiopsDiagnosticDetail, error)
+	Stream(ctx context.Context, reportId int64, emit func(*types.AiopsStreamEvent) error) error
 }
 
 type controller struct {
@@ -144,6 +146,61 @@ func (c *controller) Get(ctx context.Context, reportId int64) (*types.AiopsDiagn
 	}
 	c.attachAgentConclusion(ctx, detail, report)
 	return detail, nil
+}
+
+// Stream subscribes to the in-process live event stream for an inspection
+// execution report. Buffered events are replayed first, then live events are
+// forwarded until the run finishes or the client disconnects. When no active
+// (or recently finished) stream exists for the report, Stream returns
+// immediately so callers can fall back to polling the report detail.
+func (c *controller) Stream(ctx context.Context, reportId int64, emit func(*types.AiopsStreamEvent) error) error {
+	user, err := controllerutil.CurrentUser(ctx)
+	if err != nil {
+		return err
+	}
+	report, err := c.factory.Aiops().InspectionReport().Get(ctx, reportId)
+	if err != nil {
+		klog.Errorf("failed to get aiops diagnostic report(%d): %v", reportId, err)
+		return apierrors.ErrServerInternal
+	}
+	if report == nil || !canReadReport(user, report) {
+		return apierrors.NewError(fmt.Errorf("diagnostic report not found"), http.StatusNotFound)
+	}
+	if emit == nil {
+		return nil
+	}
+	sub := runstream.Subscribe(reportId)
+	if sub == nil {
+		return nil
+	}
+	defer sub.Cancel()
+	for _, ev := range sub.Replay {
+		if err = emit(ev); err != nil {
+			return nil
+		}
+	}
+	if sub.Done {
+		return nil
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case ev, ok := <-sub.Events:
+			if !ok {
+				return nil
+			}
+			if err = emit(ev); err != nil {
+				return nil
+			}
+		case <-ticker.C:
+			if err = emit(&types.AiopsStreamEvent{Type: "heartbeat"}); err != nil {
+				return nil
+			}
+		}
+	}
 }
 
 // attachAgentConclusion matches the inspection agent run for an inspection

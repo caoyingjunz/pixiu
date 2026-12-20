@@ -26,8 +26,10 @@ import (
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	diagnosticengine "github.com/caoyingjunz/pixiu/pkg/aiops/diagnostic"
+	"github.com/caoyingjunz/pixiu/pkg/aiops/runstream"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
+	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 const (
@@ -75,6 +77,22 @@ func (r *InspectionRunner) RunTask(ctx context.Context, task *model.AiopsInspect
 		TaskId:      task.Id,
 	})
 
+	var emit func(*types.AiopsStreamEvent) error
+	if report != nil && report.Id > 0 {
+		reportID := report.Id
+		runstream.Start(reportID)
+		defer runstream.Finish(reportID)
+		runstream.Publish(reportID, &types.AiopsStreamEvent{
+			Type:    "status",
+			Stage:   "started",
+			Message: "确定性诊断完成，正在生成巡检结论",
+		})
+		emit = func(ev *types.AiopsStreamEvent) error {
+			runstream.Publish(reportID, ev)
+			return nil
+		}
+	}
+
 	summary := ""
 	if runErr != nil {
 		klog.Warningf("inspection task(%d) diagnostic failed for cluster %q: %v", task.Id, task.ClusterName, runErr)
@@ -86,7 +104,7 @@ func (r *InspectionRunner) RunTask(ctx context.Context, task *model.AiopsInspect
 	if r.runner == nil {
 		return runErr
 	}
-	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, inspectionAgentPrompt, "cron", triggerRef, summary, nil); err != nil {
+	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, inspectionAgentPrompt, "cron", triggerRef, summary, emit); err != nil {
 		return fmt.Errorf("run inspection agent: %w", err)
 	}
 	return nil

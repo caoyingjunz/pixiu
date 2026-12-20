@@ -38,6 +38,7 @@ func (r *router) initDiagnosticRoutes(ginEngine *gin.Engine) {
 			{Method: "POST", RelativePath: "", Handler: r.triggerDiagnostic, Description: "Trigger cluster diagnostic"},
 			{Method: "GET", RelativePath: "", Handler: r.listDiagnostics, Description: "List diagnostic reports"},
 			{Method: "GET", RelativePath: "/:reportId", Handler: r.getDiagnostic, Description: "Get diagnostic report detail"},
+			{Method: "GET", RelativePath: "/:reportId/stream", Handler: r.streamDiagnostic, Description: "Stream diagnostic inspection progress"},
 		},
 	}
 	group.Register(ginEngine.Group(diagnosticsBaseURL), r.c.APIResource())
@@ -100,4 +101,21 @@ func (r *router) getDiagnostic(c *gin.Context) {
 		return
 	}
 	httputils.SetSuccess(c, resp)
+}
+
+func (r *router) streamDiagnostic(c *gin.Context) {
+	var (
+		meta diagnosticMeta
+		err  error
+	)
+	if err = httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
+		resp := httputils.NewResponse()
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.WriteSSEHeaders(c)
+	emit := httputils.SSEEmitter(c)
+	if err = r.c.Aiops().Diagnostic().Stream(c, meta.ReportId, emit); err != nil {
+		_ = emit(&types.AiopsStreamEvent{Type: "error", Stage: "failed", Message: err.Error()})
+	}
 }
