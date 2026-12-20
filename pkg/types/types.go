@@ -1043,6 +1043,9 @@ type CustomMeta struct {
 	RunId          int64  `form:"run_id" json:"run_id"`
 	Scenario       string `form:"scenario" json:"scenario"`
 
+	// aiops inspection task
+	TaskId int64 `form:"task_id" json:"task_id"`
+
 	// aiops knowledge base
 	Category string `form:"category" json:"category"`
 

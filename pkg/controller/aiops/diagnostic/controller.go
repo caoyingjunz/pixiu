@@ -85,6 +85,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 
 	opts := []db.Options{
 		db.WithAiopsReportClusterName(strings.TrimSpace(listOption.ClusterName)),
+		db.WithAiopsReportTaskId(listOption.TaskId),
 	}
 	if user.Role != model.RoleRoot && user.Role != model.RoleAdmin {
 		opts = append(opts, db.WithUser(user.Id))
