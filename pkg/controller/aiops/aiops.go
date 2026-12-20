@@ -115,7 +115,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 		agent:          agentCtrl,
 		approval:       approval.New(cfg, f),
 		diagnostic:     diagnosticctrl.New(cfg, f),
-		inspectionTask: inspectiontask.New(cfg, f),
+		inspectionTask: inspectiontask.New(cfg, f, scenario.NewInspectionRunner(agentCtrl, f).RunTask),
 		rca:            rcactrl.New(cfg, f, agentCtrl),
 		alertAnalyzer:  alertAnalyzer,
 	}

@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"k8s.io/klog/v2"
@@ -41,21 +43,34 @@ const maxTaskNameRunes = 100
 
 var dailyTimePattern = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 
+// TaskRunner executes one inspection task asynchronously (same execution path
+// as the scheduled job).
+type TaskRunner func(ctx context.Context, task *model.AiopsInspectionTask) error
+
 type Interface interface {
 	Create(ctx context.Context, req *types.CreateAiopsInspectionTaskRequest) (*types.AiopsInspectionTask, error)
 	Update(ctx context.Context, id int64, req *types.UpdateAiopsInspectionTaskRequest) (*types.AiopsInspectionTask, error)
 	Delete(ctx context.Context, id int64) error
 	Get(ctx context.Context, id int64) (*types.AiopsInspectionTask, error)
 	List(ctx context.Context, listOption types.ListOptions) (interface{}, error)
+	Run(ctx context.Context, id int64) error
 }
 
 type controller struct {
-	cc      config.Config
-	factory db.ShareDaoFactory
+	cc       config.Config
+	factory  db.ShareDaoFactory
+	runner   TaskRunner
+	mu       sync.Mutex
+	inFlight map[int64]bool
 }
 
-func New(cfg config.Config, f db.ShareDaoFactory) Interface {
-	return &controller{cc: cfg, factory: f}
+func New(cfg config.Config, f db.ShareDaoFactory, runner TaskRunner) Interface {
+	return &controller{
+		cc:       cfg,
+		factory:  f,
+		runner:   runner,
+		inFlight: make(map[int64]bool),
+	}
 }
 
 func (c *controller) Create(ctx context.Context, req *types.CreateAiopsInspectionTaskRequest) (*types.AiopsInspectionTask, error) {
@@ -208,6 +223,62 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 		Total:       total,
 		Items:       items,
 	}, nil
+}
+
+// Run immediately triggers one inspection task asynchronously using the same
+// execution chain as the scheduled job. Disabled tasks are still runnable
+// manually; at most one manual run per task may be in flight.
+func (c *controller) Run(ctx context.Context, id int64) error {
+	user, err := controllerutil.CurrentUser(ctx)
+	if err != nil {
+		return err
+	}
+	task, err := c.getManageableTask(ctx, user, id)
+	if err != nil {
+		return err
+	}
+	if c.runner == nil {
+		klog.Errorf("inspection task(%d) runner is not configured", task.Id)
+		return apierrors.ErrServerInternal
+	}
+	if !c.tryStartRun(task.Id) {
+		return apierrors.NewError(fmt.Errorf("inspection task is running"), http.StatusConflict)
+	}
+	now := time.Now()
+	if err = c.factory.Aiops().InspectionTask().UpdateLastRun(ctx, task.Id, now); err != nil {
+		c.finishRun(task.Id)
+		klog.Errorf("failed to mark inspection task(%d) last_run_at: %v", task.Id, err)
+		return apierrors.ErrServerInternal
+	}
+	taskCopy := *task
+	taskCopy.LastRunAt = &now
+	go func(task model.AiopsInspectionTask) {
+		defer c.finishRun(task.Id)
+		runCtx := db.WithDBContext(context.Background())
+		if runErr := c.runner(runCtx, &task); runErr != nil {
+			klog.Errorf("inspection task(%d) manual run failed: %v", task.Id, runErr)
+		}
+	}(taskCopy)
+	return nil
+}
+
+func (c *controller) tryStartRun(taskId int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inFlight == nil {
+		c.inFlight = make(map[int64]bool)
+	}
+	if c.inFlight[taskId] {
+		return false
+	}
+	c.inFlight[taskId] = true
+	return true
+}
+
+func (c *controller) finishRun(taskId int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.inFlight, taskId)
 }
 
 func (c *controller) getManageableTask(ctx context.Context, user *model.User, id int64) (*model.AiopsInspectionTask, error) {

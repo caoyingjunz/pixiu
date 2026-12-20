@@ -156,7 +156,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 **链 C：每日巡检（巡检任务驱动）**
 
-巡检任务存储在 `aiops_inspection_tasks`（每任务 = 名称 + 单集群 `cluster_id`/`cluster_name` + 每日执行时间 `daily_time` HH:MM + `enabled` + 归属 `user_id`/`user_name` + `last_run_at`），由 `/pixiu/aiops/inspection-tasks` CRUD 管理。`jobmanager` 中 `aiops-inspection-task-scheduler` 任务每分钟（`* * * * *`）扫描启用任务 → 对 `daily_time == 当前 HH:MM` 且当日尚未执行的任务：先更新 `last_run_at` 再异步派发（同任务 in-flight 去重，每任务每日最多触发一次，服务器本地时区）→ `InspectionRunner.RunTask`：加载任务归属用户并以该用户上下文（经 `clusteraccess.Authorize` 校验集群权限）对任务指定集群调用 `diagnosticengine.Run`（`TriggerType="inspection"`，`TraceId="inspection:<taskId>:<YYYY-MM-DD>"`，`TaskId=task.Id`，报告落库含 `task_id`）→ 生成单集群摘要 `extraContext`（确定性诊断失败时该行写「确定性诊断失败」）→ `Agent.RunBuiltin(ctx, "inspection", prompt, "cron", triggerRef, extraContext)`。无巡检任务时不触发任何巡检。
+巡检任务存储在 `aiops_inspection_tasks`（每任务 = 名称 + 单集群 `cluster_id`/`cluster_name` + 每日执行时间 `daily_time` HH:MM + `enabled` + 归属 `user_id`/`user_name` + `last_run_at`），由 `/pixiu/aiops/inspection-tasks` CRUD 管理。`jobmanager` 中 `aiops-inspection-task-scheduler` 任务每分钟（`* * * * *`）扫描启用任务 → 对 `daily_time == 当前 HH:MM` 且当日尚未执行的任务：先更新 `last_run_at` 再异步派发（同任务 in-flight 去重，每任务每日最多触发一次，服务器本地时区）→ `InspectionRunner.RunTask`：加载任务归属用户并以该用户上下文（经 `clusteraccess.Authorize` 校验集群权限）对任务指定集群调用 `diagnosticengine.Run`（`TriggerType="inspection"`，`TraceId="inspection:<taskId>:<YYYY-MM-DD>"`，`TaskId=task.Id`，报告落库含 `task_id`）→ 生成单集群摘要 `extraContext`（确定性诊断失败时该行写「确定性诊断失败」）→ `Agent.RunBuiltin(ctx, "inspection", prompt, "cron", triggerRef, extraContext)`。无巡检任务时不触发任何巡检。手动立即执行：`POST /pixiu/aiops/inspection-tasks/:taskId/run`（root/admin 或归属者，越权 404；忽略 `enabled`，停用任务也可执行）：先同步更新 `last_run_at = now`，再异步调用同一 `InspectionRunner.RunTask` 执行链（控制器内 in-flight map 守卫，同一任务手动执行进行中再次触发返回 409）；因与定时任务共享 `last_run_at` 且按日防重，同一任务当天手动执行后当天定时触发会被 `inspectionTaskDue` 跳过；手动执行产生的报告/运行记录仍按 inspection 链路落库并带 `task_id`，可在智能诊断与智能体运行记录查看。
 
 **链 D：告警事件分析**
 
@@ -791,6 +791,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | GET | `/pixiu/aiops/inspection-tasks/:taskId` | 巡检任务详情（root/admin 或归属者，越权 404） |
 | PUT | `/pixiu/aiops/inspection-tasks/:taskId` | 更新巡检任务（同创建校验；可更新 name / cluster / daily_time / enabled；root/admin 或归属者） |
 | DELETE | `/pixiu/aiops/inspection-tasks/:taskId` | 删除巡检任务（root/admin 或归属者） |
+| POST | `/pixiu/aiops/inspection-tasks/:taskId/run` | 立即执行巡检任务（root/admin 或归属者，越权 404；忽略 `enabled`；同步更新 `last_run_at` 后异步执行 `RunTask`，同一任务手动执行进行中再次触发返回 409；报告/运行记录按 inspection 链路落库） |
 | POST | `/pixiu/aiops/rca` | 执行根因分析（body：`cluster` 必填，`problem` / `alert_event_id` / `run_id` 至少一项，`account_id` 可选）；失败时若已生成失败报告返回 `Result` 并置失败 |
 | GET | `/pixiu/aiops/rca` | 报告列表（分页、`cluster_name`、`run_status` 过滤；非 root/admin 仅自己；root/admin 支持 `user_id` 过滤） |
 | GET | `/pixiu/aiops/rca/:reportId` | 报告详情（含 conclusion / root_cause / evidence_chain / timeline / confidence） |
@@ -815,7 +816,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 | `/aiops/mcp-servers` | `AiMcpServers` | `aiops-mcp-servers/` | MCP 服务 | CRUD（`StandardFormDialog` 标准模板）、同步、工具抽屉（标准小表格）、删除确认、`StatusText`、状态筛选默认「全部状态」 |
 | `/aiops/approvals` | `AiApprovals` | `aiops-approvals/` | 审批中心 | 审批列表、通过/拒绝（`StandardFormDialog` 填意见）、`StatusText` |
 | `/aiops/diagnostics` | `AiDiagnostics` | `aiops-diagnostics/` | 智能诊断 | `isHide: true`；触发弹窗（cluster/namespace/kind/name）、报告列表、详情抽屉（summary + issues）、`StatusText` |
-| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 巡检任务 | 菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
+| `/aiops/inspection-tasks` | `AiInspectionTasks` | `aiops-inspection-tasks/` | 巡检任务 | 菜单码 `aiops.inspectionTasks`（菜单可见）；巡检任务 CRUD（`StandardFormDialog`：任务名称 / 集群下拉 / 每日时间 `HH:MM` / 启用开关）、列表（集群/启用筛选）、立即执行（确认后 `POST /inspection-tasks/:taskId/run`）、启停 `StateTag`/`MutedTag`、删除确认、`StatusText` |
 | `/aiops/rca` | `AiRca` | `aiops-rca/` | 根因分析 | `isHide: true`；发起分析弹窗、报告列表、详情（conclusion / root_cause / evidence_chain / timeline / confidence）、`StatusText` |
 
 空态统一使用 `ClusterTableEmpty`；状态展示统一 `StatusText`。
@@ -824,7 +825,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/api/aiops.ts` | `BASE = "/pixiu/aiops"`；MCP Server CRUD / 同步 / 工具列表；智能体 CRUD / 运行列表 / 运行详情 / 运行 / `runAgentStream`（fetch SSE 解析 `data:` 块，遇 `error` 抛出，遇 `agent_end` 解析；分页响应 `{page,limit,total,items}` 映射 `{records,current,size,total}`，校验信封 `code === 200`）；审批列表/通过/拒绝；诊断触发/列表/详情；巡检任务 CRUD/列表/详情；RCA 执行/列表/详情 |
+| `src/api/aiops.ts` | `BASE = "/pixiu/aiops"`；MCP Server CRUD / 同步 / 工具列表；智能体 CRUD / 运行列表 / 运行详情 / 运行 / `runAgentStream`（fetch SSE 解析 `data:` 块，遇 `error` 抛出，遇 `agent_end` 解析；分页响应 `{page,limit,total,items}` 映射 `{records,current,size,total}`，校验信封 `code === 200`）；审批列表/通过/拒绝；诊断触发/列表/详情；巡检任务 CRUD/列表/详情/立即执行（`POST /inspection-tasks/:taskId/run`）；RCA 执行/列表/详情 |
 | `src/api/aiops-chat.ts` | `respondAiopsStream`（fetch SSE POST `/pixiu/aiops/chat/stream`，`complete` 解析、`error` 拒绝）；会话接口 `getAiopsConversation`（`id || 'current'`）、`selectAiopsConversation`（`PUT /conversations/current`）、`listAiopsConversations`、`deleteAiopsConversation`、`updateAiopsConversationTitle`、`listAiopsExecutions`；`AiopsStreamEventType` 联合类型包含 `status/delta/tool_start/tool_result/complete/error/plan/agent_start/agent_end/reflect/handoff/approval_required` |
 | `src/api/aiops-account.ts` | 模型供应商与账号的 CRUD 封装（`/pixiu/aiops/providers`、`/pixiu/aiops/accounts`）与字段映射 |
 | `src/utils/aiops-markdown.ts` + `.spec.ts` | 轻量 Markdown 渲染（标题/列表/强调/行内代码/代码块），转义原始 HTML，拒绝 `javascript:` 链接 |
@@ -858,8 +859,8 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 - 认证：AIOps 全部路由挂载于平台全局中间件之后，默认要求 JWT；`/pixiu/aiops/*` 与 `/pixiu/mcp/*` 不在匿名白名单中，AK/SK 也允许调用（AK/SK 仅禁止 `/pixiu/api-keys` 与 `/pixiu/auth/` 前缀，校验签名、时钟偏移（默认 300s）、nonce 防重放、body 摘要，写入用户上下文并刷新最近使用时间）。
 - 工具授权：`DefaultAuthorizer` 要求上下文有用户；`risk=write` 仅 root/admin；`SchemasFor` 对普通用户隐藏写工具；MCP 协议 `tools/list` 通过 `WithToolFilter` 按调用者过滤，`tools/call` 在 `Registry.Execute` 二次授权。
 - 管理动作：审批通过/拒绝（`CheckAdmin`）；外部 MCP Server 创建/更新/删除/同步（`CheckAdmin`）；provider 删除（`CheckRoot`）；内置 provider / 内置智能体禁止修改（403）。
-- 资源归属：会话、智能体、运行记录、诊断报告、巡检任务、RCA 报告均有归属校验（root 或 root/admin 的绕过语义因接口而异，见第 3/6/7/8 节；巡检任务为 root/admin 全量、普通用户仅自己）；账号 `Get`/`Update` 严格归属（root 不绕过）、`/chat/stream` 账号严格归属；智能体非 root 只能绑定自己的模型账号（403）。
-- 集群访问：诊断/巡检/工具/巡检任务创建与修改均经 `clusteraccess.Resolve/Authorize` 或 `CheckResourceAccess` / `AuthorizedResourceIDs` 收敛到当前用户可访问集群；巡检任务创建/更新时对目标集群执行 `clusteraccess.Authorize`（含 kubeconfig 权限），任务调度执行时再以任务归属用户上下文重新校验集群权限。巡检任务菜单码 `aiops.inspectionTasks`（`pkg/rbac/menu/catalog.go`，RequiredAPIs `GET:/pixiu/aiops/inspection-tasks`）。
+- 资源归属：会话、智能体、运行记录、诊断报告、巡检任务、RCA 报告均有归属校验（root 或 root/admin 的绕过语义因接口而异，见第 3/6/7/8 节；巡检任务为 root/admin 全量、普通用户仅自己，手动立即执行同权限）；账号 `Get`/`Update` 严格归属（root 不绕过）、`/chat/stream` 账号严格归属；智能体非 root 只能绑定自己的模型账号（403）。
+- 集群访问：诊断/巡检/工具/巡检任务创建与修改均经 `clusteraccess.Resolve/Authorize` 或 `CheckResourceAccess` / `AuthorizedResourceIDs` 收敛到当前用户可访问集群；巡检任务创建/更新时对目标集群执行 `clusteraccess.Authorize`（含 kubeconfig 权限），任务调度与手动立即执行时再以任务归属用户上下文重新校验集群权限。巡检任务菜单码 `aiops.inspectionTasks`（`pkg/rbac/menu/catalog.go`，RequiredAPIs `GET:/pixiu/aiops/inspection-tasks`）。
 
 ### 13.2 凭证与敏感数据
 
@@ -958,7 +959,7 @@ v2 的原则在实现中被保留，但按真实落地状态重新表述如下�
 
 ### 16.1 已确认的核对项
 
-- 路由：逐文件核对 `api/server/router/aiops/` 下 11 个文件（含 `aiops.go` 入口与 `sse.go`），共 54 条路由（含 6 条 `Persist=false` 的 MCP 协议透传路由 + 1 条持久化 `/pixiu/mcp/tools`、providers 5、accounts 5、conversations 7、respond 1、agents 7、runs 1、approvals 3、mcp-servers 7、diagnostics 3、inspection-tasks 5、rca 3）。
+- 路由：逐文件核对 `api/server/router/aiops/` 下 11 个文件（含 `aiops.go` 入口与 `sse.go`），共 55 条路由（含 6 条 `Persist=false` 的 MCP 协议透传路由 + 1 条持久化 `/pixiu/mcp/tools`、providers 5、accounts 5、conversations 7、respond 1、agents 7、runs 1、approvals 3、mcp-servers 7、diagnostics 3、inspection-tasks 6、rca 3）。
 - 工具：`pkg/aiops/mcp/builtin.go` 逐一核对 9 个工具名与 `query_logs` 占位实现；Registry 常量 `DefaultTimeout=30s`、`MaxOutputRunes=4000`；对外 MCP Server 名称 `pixiu-aiops` / `1.0.0`、仅 tools 能力、StreamableHTTP + SSE。
 - 数据模型：逐字段核对 `pkg/db/model/aiops*.go` 共 17 张表（providers、accounts、conversations、messages、executions、agents、agent_runs、agent_steps、approvals、alert_policies、inspection_reports、diagnostic_issues、inspection_tasks、mcp_servers、mcp_tools、quotas、rca_reports）及 `pkg/db/aiops.go` 的 17 个 DAO 访问器。
 - 智能体种子：核对 `EnsureBuiltin` 中 6 个内置智能体的名称、场景、白名单、triggers、审批策略与 memory_scope。

@@ -40,6 +40,7 @@ func (r *router) initInspectionTaskRoutes(ginEngine *gin.Engine) {
 			{Method: "GET", RelativePath: "/:taskId", Handler: r.getInspectionTask, Description: "Get aiops inspection task"},
 			{Method: "PUT", RelativePath: "/:taskId", Handler: r.updateInspectionTask, Description: "Update aiops inspection task"},
 			{Method: "DELETE", RelativePath: "/:taskId", Handler: r.deleteInspectionTask, Description: "Delete aiops inspection task"},
+			{Method: "POST", RelativePath: "/:taskId/run", Handler: r.runInspectionTask, Description: "Run aiops inspection task immediately"},
 		},
 	}
 	group.Register(ginEngine.Group(inspectionTasksBaseURL), r.c.APIResource())
@@ -130,6 +131,24 @@ func (r *router) deleteInspectionTask(c *gin.Context) {
 		return
 	}
 	if err = r.c.Aiops().InspectionTask().Delete(c, meta.TaskId); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.SetSuccess(c, resp)
+}
+
+func (r *router) runInspectionTask(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var (
+		meta inspectionTaskMeta
+		err  error
+	)
+	if err = httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err = r.c.Aiops().InspectionTask().Run(c, meta.TaskId); err != nil {
 		httputils.SetFailed(c, resp, err)
 		return
 	}
