@@ -30,7 +30,7 @@ type AiopsInspectionTask struct {
 	DailyTime     string     `json:"daily_time"`
 	Enabled       bool       `json:"enabled"`
 	LastRunAt     *time.Time `json:"last_run_at"`
-	LastRunStatus string     `json:"last_run_status"`
+	LastRiskLevel string     `json:"last_risk_level"`
 }
 
 type CreateAiopsInspectionTaskRequest struct {

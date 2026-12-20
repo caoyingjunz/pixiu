@@ -32,7 +32,6 @@ import (
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/clusteraccess"
-	diagnosticctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/diagnostic"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -152,7 +151,7 @@ func (c *controller) Update(ctx context.Context, id int64, req *types.UpdateAiop
 		return nil, apierrors.NewError(fmt.Errorf("inspection task not found"), http.StatusNotFound)
 	}
 	result := modelToType(updated)
-	c.fillLastRunStatus(ctx, result)
+	c.fillLastRiskLevel(ctx, result)
 	return result, nil
 }
 
@@ -185,7 +184,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.AiopsInspectionT
 		return nil, err
 	}
 	result := modelToType(task)
-	c.fillLastRunStatus(ctx, result)
+	c.fillLastRiskLevel(ctx, result)
 	return result, nil
 }
 
@@ -222,7 +221,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 	items := make([]types.AiopsInspectionTask, 0, len(objects))
 	for i := range objects {
 		item := modelToType(&objects[i])
-		c.fillLastRunStatus(ctx, item)
+		c.fillLastRiskLevel(ctx, item)
 		items = append(items, *item)
 	}
 	return types.PageResult{
@@ -376,49 +375,43 @@ func modelToType(object *model.AiopsInspectionTask) *types.AiopsInspectionTask {
 }
 
 const (
-	LastRunStatusRunning   = "running"
-	LastRunStatusSucceeded = "succeeded"
-	LastRunStatusFailed    = "failed"
+	LastRiskLevelCritical = "critical"
+	LastRiskLevelWarning  = "warning"
+	LastRiskLevelInfo     = "info"
+	LastRiskLevelHealthy  = "healthy"
+	LastRiskLevelFailed   = "failed"
 )
 
-// summarizeLastRunStatus derives the last inspection status from the latest
-// diagnostic report and its matched inspection agent run. Diagnostic failure
-// takes precedence; a running/pending agent run (or report) reports running;
-// failed/cancelled runs report failed; otherwise a succeeded report reports
-// succeeded. An absent report means the task has never run.
-func summarizeLastRunStatus(report *model.AiopsInspectionReport, run *model.AiopsAgentRun) string {
+// summarizeLastRiskLevel derives the risk level of the latest inspection
+// report. An absent/running report yields an empty level; a failed report
+// yields failed; otherwise the highest severity count present decides the
+// level, and a report without issues is healthy.
+func summarizeLastRiskLevel(report *model.AiopsInspectionReport) string {
 	if report == nil {
 		return ""
 	}
-	switch report.Status {
-	case model.DiagnosticStatusFailed:
-		return LastRunStatusFailed
-	case model.DiagnosticStatusRunning:
-		return LastRunStatusRunning
+	if report.Status == model.DiagnosticStatusRunning {
+		return ""
 	}
-	if run != nil {
-		switch run.Status {
-		case model.RunStatusPending, model.RunStatusRunning, model.RunStatusWaitingApproval:
-			return LastRunStatusRunning
-		case model.RunStatusFailed, model.RunStatusCancelled:
-			return LastRunStatusFailed
-		}
+	if report.Status == model.DiagnosticStatusFailed {
+		return LastRiskLevelFailed
 	}
-	switch report.Status {
-	case model.DiagnosticStatusSucceeded:
-		return LastRunStatusSucceeded
-	case model.DiagnosticStatusFailed:
-		return LastRunStatusFailed
-	case model.DiagnosticStatusRunning:
-		return LastRunStatusRunning
+	if report.CriticalCount > 0 {
+		return LastRiskLevelCritical
 	}
-	return ""
+	if report.WarningCount > 0 {
+		return LastRiskLevelWarning
+	}
+	if report.InfoCount > 0 {
+		return LastRiskLevelInfo
+	}
+	return LastRiskLevelHealthy
 }
 
-// fillLastRunStatus loads the latest diagnostic report for the task and its
-// nearest inspection agent run to populate LastRunStatus. Errors are logged
-// and leave the status empty so list/detail requests are never failed by it.
-func (c *controller) fillLastRunStatus(ctx context.Context, result *types.AiopsInspectionTask) {
+// fillLastRiskLevel loads the latest diagnostic report for the task and
+// populates the computed LastRiskLevel. Errors are logged and leave the level
+// empty so list/detail requests are never failed by it.
+func (c *controller) fillLastRiskLevel(ctx context.Context, result *types.AiopsInspectionTask) {
 	if result == nil || result.Id <= 0 || c.factory == nil {
 		return
 	}
@@ -434,20 +427,5 @@ func (c *controller) fillLastRunStatus(ctx context.Context, result *types.AiopsI
 	if len(reports) == 0 {
 		return
 	}
-	report := &reports[0]
-	var run *model.AiopsAgentRun
-	if strings.TrimSpace(report.TraceId) != "" {
-		runs, runErr := c.factory.Aiops().AgentRun().List(ctx,
-			db.WithAiopsRunTriggerRef(report.TraceId),
-			db.WithAiopsAgentScenario(model.AgentScenarioInspection),
-			db.WithOrderByDesc(),
-			db.WithLimit(50),
-		)
-		if runErr != nil {
-			klog.Warningf("failed to load inspection agent runs for task(%d) report(%d): %v", result.Id, report.Id, runErr)
-		} else {
-			run = diagnosticctrl.PickAgentRunForReport(runs, report)
-		}
-	}
-	result.LastRunStatus = summarizeLastRunStatus(report, run)
+	result.LastRiskLevel = summarizeLastRiskLevel(&reports[0])
 }

@@ -277,13 +277,6 @@ func pickAgentRunForReport(runs []model.AiopsAgentRun, report *model.AiopsInspec
 	return latest
 }
 
-// PickAgentRunForReport exposes the inspection agent run matcher so other
-// packages (e.g. inspection task list summarizing the latest run status) can
-// reuse the same matching rules as the diagnostic detail endpoint.
-func PickAgentRunForReport(runs []model.AiopsAgentRun, report *model.AiopsInspectionReport) *model.AiopsAgentRun {
-	return pickAgentRunForReport(runs, report)
-}
-
 func canReadReport(user *model.User, report *model.AiopsInspectionReport) bool {
 	if report == nil {
 		return false
