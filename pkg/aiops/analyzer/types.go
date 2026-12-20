@@ -21,6 +21,7 @@ package analyzer
 import (
 	"context"
 	"sort"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -52,20 +53,37 @@ type Issue struct {
 type Snapshot struct {
 	Namespace string
 
-	Pods        []corev1.Pod
-	Deployments []appsv1.Deployment
-	Nodes       []corev1.Node
-	PVCs        []corev1.PersistentVolumeClaim
-	Services    []corev1.Service
-	Endpoints   []corev1.Endpoints
-	Ingresses   []networkingv1.Ingress
-	HPAs        []autoscalingv2.HorizontalPodAutoscaler
-	PDBs        []policyv1.PodDisruptionBudget
-	Events      []corev1.Event
+	// Now is the reference time for time-based analyzers (e.g. certificate
+	// expiry). A zero value means time.Now() should be used.
+	Now time.Time
+
+	Pods         []corev1.Pod
+	Deployments  []appsv1.Deployment
+	StatefulSets []appsv1.StatefulSet
+	DaemonSets   []appsv1.DaemonSet
+	Nodes        []corev1.Node
+	PVCs         []corev1.PersistentVolumeClaim
+	Services     []corev1.Service
+	Endpoints    []corev1.Endpoints
+	Ingresses    []networkingv1.Ingress
+	HPAs         []autoscalingv2.HorizontalPodAutoscaler
+	PDBs         []policyv1.PodDisruptionBudget
+	Events       []corev1.Event
 
 	// MissingSecrets records ingress TLS secrets confirmed absent by the
 	// collector, keyed by "<namespace>/<name>".
 	MissingSecrets map[string]bool
+
+	// IngressTLSCerts holds the PEM bytes of tls.crt from ingress TLS secrets
+	// that do exist, keyed by "<namespace>/<secretName>". It enables
+	// certificate-expiry checks without requiring host access.
+	IngressTLSCerts map[string][]byte
+
+	// CollectionWarnings records non-fatal problems encountered while collecting
+	// the snapshot (e.g. unreadable or malformed ingress TLS secrets). They are
+	// surfaced in the diagnostic report summary so missing data is not mistaken
+	// for a clean result.
+	CollectionWarnings []string
 }
 
 // Analyzer inspects a snapshot and returns findings.
@@ -153,10 +171,15 @@ func sortIssues(issues []Issue) {
 var defaultRegistry = NewRegistry(
 	PodAnalyzer{},
 	DeploymentAnalyzer{},
+	StatefulSetAnalyzer{},
+	DaemonSetAnalyzer{},
 	NodeAnalyzer{},
+	NodeVersionAnalyzer{},
 	PVCAnalyzer{},
 	ServiceAnalyzer{},
 	IngressAnalyzer{},
+	IngressCertAnalyzer{},
+	CoreDNSAnalyzer{},
 	HPAAnalyzer{},
 	PDBAnalyzer{},
 )
