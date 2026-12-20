@@ -18,6 +18,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -32,6 +33,8 @@ type MessageInterface interface {
 	Get(ctx context.Context, id int64) (*model.Message, error)
 	List(ctx context.Context, opts ...Options) ([]model.Message, error)
 	Count(ctx context.Context, opts ...Options) (int64, error)
+
+	DeleteBy(ctx context.Context, opts ...Options) error
 }
 
 type message struct {
@@ -61,6 +64,19 @@ func (a *message) Delete(ctx context.Context, id int64) error {
 		return errors.ErrRecordNotFound
 	}
 	return nil
+}
+
+// DeleteBy 按条件删除消息记录（用于删除会话时的级联清理）。
+// 至少需要一个过滤条件，避免误删全表；无匹配记录时返回 nil（幂等）。
+func (a *message) DeleteBy(ctx context.Context, opts ...Options) error {
+	if len(opts) == 0 {
+		return fmt.Errorf("delete messages requires at least one filter option")
+	}
+	tx := a.db.WithContext(ctx)
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	return tx.Delete(&model.Message{}).Error
 }
 
 func (a *message) Get(ctx context.Context, id int64) (*model.Message, error) {

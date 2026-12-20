@@ -18,7 +18,6 @@ package aiops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,6 +35,7 @@ import (
 	agentruntime "github.com/caoyingjunz/pixiu/pkg/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
 	agentctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/agent"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/history"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -71,6 +71,12 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	}
 	agentObj := c.resolveAssistantAgent(ctx)
 
+	// 会话历史从 messages 表按 conversation_id 重建
+	historyMsgs, err := history.LoadConversationMessages(ctx, c.factory, conversationID)
+	if err != nil {
+		klog.Warningf("failed to load conversation(%d) messages for history: %v", conversationID, err)
+	}
+
 	result, runErr := c.agentRuntime.Run(ctx, &agentruntime.RunRequest{
 		Agent:             agentObj,
 		Account:           account,
@@ -79,7 +85,7 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		TriggerType:       "manual",
 		RequestId:         getRequestIDFromContext(ctx),
 		ConversationId:    conversationID,
-		History:           conversationHistoryMessages(conversation),
+		History:           history.MessagesToChatMessages(historyMsgs),
 		User:              user,
 		Emit:              emit,
 		SkipMessageRecord: true,
@@ -116,19 +122,19 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 	}
 
 	if runErr != nil {
-		c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, runErr, time.Since(startTime))
+		_ = c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, runErr, time.Since(startTime))
 		if errors.Is(runErr, agentruntime.ErrQuotaExceeded) {
 			return nil, apierrors.NewError(fmt.Errorf("agent run failed: %w", runErr), http.StatusTooManyRequests)
 		}
 		return nil, runErr
 	}
 
-	if persistedConversationID, persistErr := c.persistConversation(ctx, provider, conversation, modelName, req.Input, text, responseID); persistErr != nil {
+	if persistedConversationID, persistErr := c.persistConversation(ctx, provider, conversation, modelName, req.Input, responseID); persistErr != nil {
 		klog.Errorf("failed to persist ai conversation after streaming response: %v", persistErr)
 		_ = emit(&types.AiopsStreamEvent{
 			Type:    "status",
 			Stage:   "warning",
-			Message: "回复已生成，但本轮会话未成功保存",
+			Message: "回复已生成，但会话信息未更新",
 		})
 	} else {
 		conversationID = persistedConversationID
@@ -149,7 +155,13 @@ func (c *controller) Stream(ctx context.Context, req *types.AiopsRespondRequest,
 		}
 	}
 
-	c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, nil, time.Since(startTime))
+	if recErr := c.recordAssistantMessage(ctx, provider, conversationID, modelName, traceID, agentID, req.Input, text, responseID, tokens, nil, time.Since(startTime)); recErr != nil {
+		_ = emit(&types.AiopsStreamEvent{
+			Type:    "status",
+			Stage:   "warning",
+			Message: "回复已生成，但本轮对话记录未保存",
+		})
+	}
 
 	resp := &types.AiopsRespondResponse{
 		ConversationId: conversationID,
@@ -207,9 +219,9 @@ func (c *controller) recordAssistantMessage(
 	usage llm.Usage,
 	runErr error,
 	duration time.Duration,
-) {
+) error {
 	if provider == nil {
-		return
+		return nil
 	}
 	usage = usage.Normalize()
 
@@ -225,8 +237,8 @@ func (c *controller) recordAssistantMessage(
 		Provider:        provider.Name,
 		ModelName:       modelName,
 		ResponseId:      responseID,
-		InputText:       truncateAuditText(inputText),
-		OutputText:      truncateAuditText(outputText),
+		InputText:       normalizeAuditText(inputText),
+		OutputText:      normalizeAuditText(outputText),
 		Success:         runErr == nil,
 		Duration:        duration.Milliseconds(),
 		InputTokens:     usage.InputTokens,
@@ -240,11 +252,13 @@ func (c *controller) recordAssistantMessage(
 		record.UserName = u.Name
 	}
 	if runErr != nil {
-		record.ErrorMessage = truncateAuditText(runErr.Error())
+		record.ErrorMessage = truncateErrorMessage(runErr.Error())
 	}
 	if _, err := c.factory.Aiops().Message().Create(recordCtx, record); err != nil {
 		klog.Errorf("failed to create ai message record for response(%s): %v", responseID, err)
+		return err
 	}
+	return nil
 }
 
 func getRequestIDFromContext(ctx context.Context) string {
@@ -456,20 +470,17 @@ func (c *controller) maybeGenerateConversationTitle(provider *model.AiopsProvide
 	}()
 }
 
+// persistConversation 创建或更新会话元数据。会话历史已改由 messages 表承载
+// （见 recordAssistantMessage），此处不再写入 history blob；元数据更新不做乐观锁
+// （last-write-wins），不会因同会话并发、标题生成或重命名而冲突。
 func (c *controller) persistConversation(
 	ctx context.Context,
 	provider *model.AiopsProvider,
 	conversation *model.Conversation,
 	modelName string,
 	input string,
-	outputText string,
 	responseID string,
 ) (int64, error) {
-	history, err := appendConversationHistory(conversation, input, outputText)
-	if err != nil {
-		return 0, apierrors.ErrServerInternal
-	}
-
 	userID := int64(0)
 	if u, err := httputils.GetUserFromContext(ctx); err == nil && u != nil {
 		userID = u.Id
@@ -484,7 +495,6 @@ func (c *controller) persistConversation(
 			ModelName:          modelName,
 			Title:              title,
 			PreviousResponseId: responseID,
-			History:            history,
 		})
 		if err != nil {
 			klog.Errorf("failed to create ai conversation: %v", err)
@@ -502,98 +512,29 @@ func (c *controller) persistConversation(
 		"provider":             provider.Name,
 		"model":                modelName,
 		"previous_response_id": responseID,
-		"history":              history,
 	}
-	if err := c.factory.Aiops().Conversation().Update(ctx, conversation.Id, conversation.ResourceVersion, updates); err != nil {
+	if err := c.factory.Aiops().Conversation().UpdateWithoutVersion(ctx, conversation.Id, updates); err != nil {
 		klog.Errorf("failed to update ai conversation(%d): %v", conversation.Id, err)
 		return 0, apierrors.ErrServerInternal
 	}
 	return conversation.Id, nil
 }
 
-func appendConversationHistory(conversation *model.Conversation, input, outputText string) (string, error) {
-	items := make([]map[string]interface{}, 0)
-	if conversation != nil && strings.TrimSpace(conversation.History) != "" {
-		if err := json.Unmarshal([]byte(conversation.History), &items); err != nil {
-			return "", err
-		}
-	}
-
-	items = append(items, map[string]interface{}{
-		"role": "user",
-		"content": []map[string]interface{}{
-			{
-				"type": "input_text",
-				"text": input,
-			},
-		},
-	})
-	if strings.TrimSpace(outputText) != "" {
-		items = append(items, map[string]interface{}{
-			"role": "assistant",
-			"content": []map[string]interface{}{
-				{
-					"type": "output_text",
-					"text": outputText,
-				},
-			},
-		})
-	}
-
-	data, err := json.Marshal(items)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
+// normalizeAuditText 去除 input/output 文本首尾空白；两列均为 longtext，不做长度截断
+// （会话上下文不设上限）。
+func normalizeAuditText(text string) string {
+	return strings.TrimSpace(text)
 }
 
-func conversationHistoryMessages(conversation *model.Conversation) []llm.ChatMessage {
-	if conversation == nil || strings.TrimSpace(conversation.History) == "" {
-		return nil
-	}
-	var items []map[string]interface{}
-	if err := json.Unmarshal([]byte(conversation.History), &items); err != nil {
-		klog.Warningf("failed to parse conversation history: %v", err)
-		return nil
-	}
-	messages := make([]llm.ChatMessage, 0, len(items))
-	for _, item := range items {
-		role, _ := item["role"].(string)
-		role = strings.TrimSpace(role)
-		text := conversationContentText(item["content"])
-		if role == "" || strings.TrimSpace(text) == "" {
-			continue
-		}
-		messages = append(messages, llm.ChatMessage{Role: llm.Role(role), Content: text})
-	}
-	return messages
-}
+// maxErrorMessageRunes 限制错误信息长度：error_message 列为 MySQL TEXT（约 64KB），
+// 按 rune 截断 8000（与 runtime 写 executions 错误字段口径一致），避免超长错误体导致写入失败。
+const maxErrorMessageRunes = 8000
 
-func conversationContentText(content interface{}) string {
-	switch value := content.(type) {
-	case string:
-		return value
-	case []interface{}:
-		parts := make([]string, 0, len(value))
-		for _, part := range value {
-			obj, ok := part.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if text, _ := obj["text"].(string); strings.TrimSpace(text) != "" {
-				parts = append(parts, text)
-			}
-		}
-		return strings.Join(parts, "\n")
-	default:
-		return ""
-	}
-}
-
-func truncateAuditText(text string) string {
+func truncateErrorMessage(text string) string {
 	text = strings.TrimSpace(text)
-	if len(text) <= 8000 {
+	runes := []rune(text)
+	if len(runes) <= maxErrorMessageRunes {
 		return text
 	}
-	return text[:8000]
+	return string(runes[:maxErrorMessageRunes])
 }
