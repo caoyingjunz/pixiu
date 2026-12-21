@@ -19,6 +19,8 @@ package types
 import "time"
 
 // EtcdBackupPlan 的 Image 是该计划备份 Pod 使用的 pixiu-cli 镜像，为空时后端用默认镜像兜底。
+// Topology / CertSource / ClusterKind 为统一备份模型前的兼容字段：新计划固定落库 external / manual，
+// 响应返回 cluster_kind=0（标准集群），待前端移除后清理。
 type EtcdBackupPlan struct {
 	PixiuMeta
 	TimeMeta
@@ -50,10 +52,8 @@ type EtcdBackupPlanRequest struct {
 	ScheduleCron *string `json:"schedule_cron"`
 	// 指针用于区分「未传」和「显式传 0（不限制保留份数）」
 	RetentionCount *int `json:"retention_count" binding:"omitempty,gte=0"`
-	// ClusterKind 是表单选择的集群类型：1 自建集群（读节点证书）、0 标准集群（上传证书）。
-	// 用指针区分「未传」（编辑时沿用已保存配置）；保存后落到 backup_plans.cert_source，
-	// 计划执行时以落库值为准，不再读 clusters.cluster_type。
-	ClusterKind         *int     `json:"cluster_kind" binding:"omitempty,oneof=0 1"`
+	// 统一备份模型：不再接收 cluster_kind（旧客户端传入会被 JSON 解码忽略），
+	// 目标 etcd 地址由 endpoints 显式提交，证书一律走 ca_pem/cert_pem/key_pem。
 	StorageDatasourceId int64    `json:"storage_datasource_id"`
 	Bucket              string   `json:"bucket"`
 	Prefix              string   `json:"prefix"`

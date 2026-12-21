@@ -37,7 +37,6 @@ import (
 )
 
 const (
-	kubeSystemNamespace  = "kube-system"
 	backupNamespace      = "pixiu-system"
 	backupComponentLabel = "pixiu.io/component"
 	backupRecordLabel    = "pixiu.io/record"
@@ -48,8 +47,6 @@ const (
 
 	backupWorkDir       = "/work"
 	backupSecretDir     = "/etc/pixiu/secrets"
-	backupPKIHostPath   = "/etc/kubernetes/pki"
-	backupPKIMountPath  = "/pki"
 	backupWorkSizeLimit = "20Gi"
 
 	backupPollInterval   = 3 * time.Second
@@ -64,12 +61,10 @@ const (
 	defaultBackupImage = "crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.3"
 )
 
-// jobTarget 描述一次备份 Pod 该跑在哪个节点、连什么地址、证书从哪来。
+// jobTarget 描述一次备份 Pod 要直连的 etcd 地址。
+// 统一备份模型：证书一律来自计划保存的 PEM（经 Secret 挂载），Pod 任意节点调度，不再挂载节点 hostPath。
 type jobTarget struct {
-	endpoints     string
-	nodeName      string
-	hostNetwork   bool
-	certsFromNode bool
+	endpoints string
 }
 
 // runBackupJob 在目标集群起一个 Pod 完成「导出 + 上传」，pixiu 只负责编排和取结果。
@@ -97,7 +92,7 @@ func (c *controller) runBackupJob(ctx context.Context, cluster *model.Cluster, p
 }
 
 func (c *controller) startBackupJob(ctx context.Context, cs client.ClusterSet, plan *model.BackupPlan, record *model.Backup) error {
-	target, err := c.resolveJobTarget(ctx, plan, cs)
+	target, err := resolveJobTarget(plan)
 	if err != nil {
 		return err
 	}
@@ -113,58 +108,24 @@ func (c *controller) startBackupJob(ctx context.Context, cs client.ClusterSet, p
 	if err = c.createBackupSecret(ctx, cs, secretName, record.Id, target, plan, source); err != nil {
 		return err
 	}
-	if err = c.createBackupJob(ctx, cs, jobName, secretName, record.Id, target, plan.Image, record.ObjectKey); err != nil {
+	if err = c.createBackupJob(ctx, cs, jobName, secretName, record.Id, plan.Image, record.ObjectKey); err != nil {
 		c.removeBackup(ctx, cs, "", secretName)
 		return err
 	}
 	return nil
 }
 
-func (c *controller) resolveJobTarget(ctx context.Context, plan *model.BackupPlan, cs client.ClusterSet) (*jobTarget, error) {
-	// 证书来源以计划落库值为准，与表单选择一致，不再读集群固有类型。
-	target := &jobTarget{endpoints: firstCSV(plan.Endpoints), certsFromNode: plan.CertSource != model.EtcdBackupCertSourceManual}
+// resolveJobTarget 校验计划的目标 etcd 地址与证书是否完整。
+// 统一备份模型：所有计划都直连显式 etcd 地址，证书来自计划保存的 PEM（经 Secret 挂载给 Pod）。
+func resolveJobTarget(plan *model.BackupPlan) (*jobTarget, error) {
+	target := &jobTarget{endpoints: firstCSV(plan.Endpoints)}
 	if target.endpoints == "" {
 		return nil, fmt.Errorf("缺少 etcd 地址")
 	}
-	if !target.certsFromNode {
-		if plan.CAPem == "" || plan.CertPem == "" || plan.KeyPem == "" {
-			return nil, fmt.Errorf("请上传 etcd CA、客户端证书和私钥")
-		}
-		return target, nil
+	if strings.TrimSpace(plan.CAPem) == "" || strings.TrimSpace(plan.CertPem) == "" || strings.TrimSpace(plan.KeyPem) == "" {
+		return nil, fmt.Errorf("请上传 etcd CA、客户端证书和私钥")
 	}
-	if plan.Topology == model.EtcdBackupTopologyStacked {
-		pod, err := cs.Client.CoreV1().Pods(kubeSystemNamespace).Get(ctx, target.endpoints, metav1.GetOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("读取 etcd 实例失败: %v", err)
-		}
-		if !pod.Spec.HostNetwork || pod.Spec.NodeName == "" || pod.Status.Phase != corev1.PodRunning {
-			return nil, fmt.Errorf("所选 etcd 实例不可用")
-		}
-		target.nodeName, target.hostNetwork = pod.Spec.NodeName, true
-		target.endpoints = "https://127.0.0.1:2379"
-		return target, nil
-	}
-	var err error
-	target.nodeName, err = controlPlaneNode(ctx, cs)
-	return target, err
-}
-
-func controlPlaneNode(ctx context.Context, cs client.ClusterSet) (string, error) {
-	nodes, err := cs.Client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return "", fmt.Errorf("读取节点失败: %v", err)
-	}
-	for _, node := range nodes.Items {
-		if _, ok := node.Labels["node-role.kubernetes.io/control-plane"]; ok {
-			return node.Name, nil
-		}
-	}
-	for _, node := range nodes.Items {
-		if _, ok := node.Labels["node-role.kubernetes.io/master"]; ok {
-			return node.Name, nil
-		}
-	}
-	return "", fmt.Errorf("未找到控制面节点，无法读取 etcd 证书")
+	return target, nil
 }
 
 func (c *controller) ensureBackupNamespace(ctx context.Context, cs client.ClusterSet) error {
@@ -191,6 +152,10 @@ func (c *controller) ensureBackupNamespace(ctx context.Context, cs client.Cluste
 }
 
 func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSet, name string, recordId int64, target *jobTarget, plan *model.BackupPlan, source *types.StorageSourceConfig) error {
+	key, err := c.privateKey(plan.KeyPem)
+	if err != nil {
+		return err
+	}
 	data := map[string]string{
 		secretKeys.Endpoints:      target.endpoints,
 		secretKeys.S3Endpoint:     strings.TrimSpace(source.Endpoint),
@@ -199,15 +164,9 @@ func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSe
 		secretKeys.S3AccessKey:    source.AccessKeyID,
 		secretKeys.S3SecretKey:    source.SecretAccessKey,
 		secretKeys.S3SessionToken: source.SessionToken,
-	}
-	if !target.certsFromNode {
-		key, err := c.privateKey(plan.KeyPem)
-		if err != nil {
-			return err
-		}
-		data[secretKeys.CA] = plan.CAPem
-		data[secretKeys.ClientCert] = plan.CertPem
-		data[secretKeys.ClientKey] = key
+		secretKeys.CA:             plan.CAPem,
+		secretKeys.ClientCert:     plan.CertPem,
+		secretKeys.ClientKey:      key,
 	}
 	if data[secretKeys.S3Endpoint] == "" || data[secretKeys.S3Bucket] == "" {
 		return fmt.Errorf("对象存储配置不完整，请检查数据源与 Bucket")
@@ -227,13 +186,14 @@ func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSe
 	return nil
 }
 
-func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, name, secretName string, recordId int64, target *jobTarget, image, objectKey string) error {
+func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, name, secretName string, recordId int64, image, objectKey string) error {
 	// 镜像由备份计划提供（创建页可改），历史计划没有值时用默认镜像，保证旧数据仍能执行。
 	image = firstNonEmpty(strings.TrimSpace(image), defaultBackupImage)
 	sizeLimit := resource.MustParse(backupWorkSizeLimit)
 	backoff := int32(0)
 	deadline := int64(backupJobDeadline.Seconds())
 
+	// Pod 仅挂载工作目录与证书/对象存储凭证 Secret，可调度到任意节点，不依赖节点本地 PKI。
 	mounts := []corev1.VolumeMount{
 		{Name: "work", MountPath: backupWorkDir},
 		{Name: "secrets", MountPath: backupSecretDir, ReadOnly: true},
@@ -241,13 +201,6 @@ func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, 
 	volumes := []corev1.Volume{
 		{Name: "work", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &sizeLimit}}},
 		{Name: "secrets", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}},
-	}
-	if target.certsFromNode {
-		mounts = append(mounts, corev1.VolumeMount{Name: "pki", MountPath: backupPKIMountPath, ReadOnly: true})
-		volumes = append(volumes, corev1.Volume{
-			Name:         "pki",
-			VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: backupPKIHostPath}},
-		})
 	}
 
 	labels := backupLabels(recordId)
@@ -261,7 +214,7 @@ func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, 
 			Image:           image,
 			ImagePullPolicy: corev1.PullIfNotPresent,
 			Command:         []string{"/bin/sh", "-c"},
-			Args:            []string{etcdBackupScript(target.certsFromNode)},
+			Args:            []string{etcdBackupScript()},
 			Env:             []corev1.EnvVar{{Name: "OBJECT_KEY", Value: objectKey}},
 			Resources: corev1.ResourceRequirements{
 				Requests: corev1.ResourceList{
@@ -277,17 +230,6 @@ func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, 
 			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 		}},
 		Volumes: volumes,
-	}
-	if target.nodeName != "" {
-		podSpec.NodeSelector = map[string]string{"kubernetes.io/hostname": target.nodeName}
-		podSpec.Tolerations = []corev1.Toleration{
-			{Key: "node-role.kubernetes.io/control-plane", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule},
-			{Key: "node-role.kubernetes.io/master", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule},
-		}
-	}
-	if target.hostNetwork {
-		podSpec.HostNetwork = true
-		podSpec.DNSPolicy = corev1.DNSClusterFirstWithHostNet
 	}
 
 	job := &batchv1.Job{

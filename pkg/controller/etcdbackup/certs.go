@@ -51,7 +51,7 @@ const (
 // errNodeFileMissing 表示远端节点上没有该文件，调用方按候选顺序继续回退。
 var errNodeFileMissing = errors.New("文件不存在")
 
-// etcdClientCertCandidates 与备份脚本（script.go）的回退顺序保持一致：
+// etcdClientCertCandidates 是「自动生成」读取控制面节点证书时的回退顺序：
 // apiserver 连 etcd 用的客户端证书优先，其次 kubeadm 自带的健康检查证书、etcd server 证书。
 var etcdClientCertCandidates = []struct {
 	Cert string
