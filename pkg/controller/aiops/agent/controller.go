@@ -49,10 +49,6 @@ const (
 	BuiltinAgentAlertAnalysis = model.AgentScenarioAlertAnalysis
 	// BuiltinAgentRCA is the name of the builtin root cause analysis agent.
 	BuiltinAgentRCA = "rca"
-	// BuiltinAgentChangeAnalysis is the name of the builtin change analysis agent.
-	BuiltinAgentChangeAnalysis = "change_analysis"
-	// BuiltinAgentCapacity is the name of the builtin capacity analysis agent.
-	BuiltinAgentCapacity = "capacity"
 
 	defaultMaxIterations = 15
 	maxIterationsLimit   = 50
@@ -113,10 +109,6 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAgentRequ
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	memoryScope := strings.TrimSpace(req.MemoryScope)
-	if memoryScope == "" {
-		memoryScope = "conversation"
-	}
 	if _, err = c.factory.Aiops().Agent().Create(ctx, &model.AiopsAgent{
 		Name:           name,
 		Description:    strings.TrimSpace(req.Description),
@@ -127,12 +119,10 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAgentRequ
 		SystemPrompt:   req.SystemPrompt,
 		ToolsWhitelist: req.ToolsWhitelist,
 		McpServers:     req.McpServers,
-		Triggers:       req.Triggers,
 		MaxIterations:  maxIterations,
 		TokenBudget:    req.TokenBudget,
 		Timeout:        timeout,
 		ApprovalPolicy: policy,
-		MemoryScope:    memoryScope,
 		Builtin:        false,
 		Enabled:        enabled,
 		UserId:         user.Id,
@@ -176,13 +166,6 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAgentRequ
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	memoryScope := strings.TrimSpace(req.MemoryScope)
-	if memoryScope == "" {
-		memoryScope = old.MemoryScope
-		if memoryScope == "" {
-			memoryScope = "conversation"
-		}
-	}
 	updates := map[string]interface{}{
 		"name":            name,
 		"description":     strings.TrimSpace(req.Description),
@@ -192,12 +175,10 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAgentRequ
 		"system_prompt":   req.SystemPrompt,
 		"tools_whitelist": req.ToolsWhitelist,
 		"mcp_servers":     req.McpServers,
-		"triggers":        req.Triggers,
 		"max_iterations":  maxIterations,
 		"token_budget":    req.TokenBudget,
 		"timeout":         timeout,
 		"approval_policy": policy,
-		"memory_scope":    memoryScope,
 		"enabled":         enabled,
 		"version":         old.Version + 1,
 	}
@@ -467,8 +448,9 @@ func (c *controller) GetRun(ctx context.Context, runId int64) (*types.AiopsAgent
 }
 
 // EnsureBuiltin seeds the builtin scenario agents (assistant, inspection,
-// alert_analysis). Existing rows are left untouched so user customizations of
-// enabled/policy fields survive restarts.
+// alert_analysis, rca). Existing rows are left untouched so user customizations
+// of enabled/policy fields survive restarts. Deprecated builtin agents
+// (change_analysis, capacity) are disabled in place while their history stays.
 func (c *controller) EnsureBuiltin(ctx context.Context) error {
 	builtins := []model.AiopsAgent{
 		{
@@ -481,7 +463,6 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
 			ApprovalPolicy: model.ApprovalPolicyWriteAlways,
-			MemoryScope:    "conversation",
 			Builtin:        true,
 			Enabled:        true,
 			UserId:         0,
@@ -493,11 +474,9 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Scenario:       model.AgentScenarioInspection,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioInspection),
 			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","query_logs","run_diagnostic","query_metrics_range"]`,
-			Triggers:       `["cron"]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
 			ApprovalPolicy: model.ApprovalPolicyNever,
-			MemoryScope:    "none",
 			Builtin:        true,
 			Enabled:        true,
 			UserId:         0,
@@ -509,11 +488,9 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Scenario:       model.AgentScenarioAlertAnalysis,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioAlertAnalysis),
 			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","query_logs","describe_change","run_diagnostic","query_metrics_range"]`,
-			Triggers:       `["alert"]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
 			ApprovalPolicy: model.ApprovalPolicyNever,
-			MemoryScope:    "none",
 			Builtin:        true,
 			Enabled:        true,
 			UserId:         0,
@@ -525,43 +502,9 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			Scenario:       model.AgentScenarioRCA,
 			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioRCA),
 			ToolsWhitelist: `["list_clusters","list_alerts","query_resources","get_events","query_metrics","get_pod_logs","query_logs","run_diagnostic","query_metrics_range"]`,
-			Triggers:       `[]`,
 			MaxIterations:  defaultMaxIterations,
 			Timeout:        defaultTimeout,
 			ApprovalPolicy: model.ApprovalPolicyNever,
-			MemoryScope:    "none",
-			Builtin:        true,
-			Enabled:        true,
-			UserId:         0,
-		},
-		{
-			Name:           BuiltinAgentChangeAnalysis,
-			Description:    "Pixiu 平台内置变更分析智能体",
-			Version:        1,
-			Scenario:       model.AgentScenarioChange,
-			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioChange),
-			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","get_pod_logs","query_logs","describe_change","run_diagnostic","query_metrics_range"]`,
-			Triggers:       `[]`,
-			MaxIterations:  defaultMaxIterations,
-			Timeout:        defaultTimeout,
-			ApprovalPolicy: model.ApprovalPolicyNever,
-			MemoryScope:    "none",
-			Builtin:        true,
-			Enabled:        true,
-			UserId:         0,
-		},
-		{
-			Name:           BuiltinAgentCapacity,
-			Description:    "Pixiu 平台内置容量分析智能体",
-			Version:        1,
-			Scenario:       model.AgentScenarioCapacity,
-			SystemPrompt:   agentruntime.DefaultSystemPrompt(model.AgentScenarioCapacity),
-			ToolsWhitelist: `["list_clusters","query_resources","get_events","query_metrics","run_diagnostic"]`,
-			Triggers:       `[]`,
-			MaxIterations:  defaultMaxIterations,
-			Timeout:        defaultTimeout,
-			ApprovalPolicy: model.ApprovalPolicyNever,
-			MemoryScope:    "none",
 			Builtin:        true,
 			Enabled:        true,
 			UserId:         0,
@@ -575,10 +518,8 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 		}
 		if len(existing) > 0 {
 			updates := map[string]interface{}{}
-			// 内置助手默认身份/提示词升级：仅当存量仍为旧默认提示词时同步，避免覆盖用户自定义
-			if item.Name == BuiltinAgentAssistant &&
-				(strings.Contains(existing[0].SystemPrompt, "你是 Pixiu 平台里的中文 Kubernetes 运维助手") ||
-					strings.Contains(existing[0].SystemPrompt, "你是 Pixiu 容器平台的智能小助")) {
+			// 内置助手默认身份/提示词升级：兼容历次旧版默认开头，且尚未包含新增规则句时同步，避免覆盖用户自定义与重复更新
+			if item.Name == BuiltinAgentAssistant && shouldUpgradeAssistantPrompt(existing[0].SystemPrompt) {
 				updates["system_prompt"] = item.SystemPrompt
 				updates["description"] = item.Description
 			}
@@ -619,7 +560,35 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			return fmt.Errorf("create builtin agent %s: %w", item.Name, err)
 		}
 	}
+	// 已下线的内置智能体（change_analysis / capacity）：仅禁用内置记录，保留历史运行记录
+	for _, name := range []string{"change_analysis", "capacity"} {
+		existing, err := c.factory.Aiops().Agent().List(ctx, db.WithName(name))
+		if err != nil {
+			return fmt.Errorf("check deprecated builtin agent %s: %w", name, err)
+		}
+		for i := range existing {
+			if !existing[i].Builtin || !existing[i].Enabled {
+				continue
+			}
+			if err = c.factory.Aiops().Agent().Update(ctx, existing[i].Id, existing[i].ResourceVersion, map[string]interface{}{
+				"enabled": false,
+			}); err != nil {
+				return fmt.Errorf("disable deprecated builtin agent %s: %w", name, err)
+			}
+		}
+	}
 	return nil
+}
+
+// shouldUpgradeAssistantPrompt 判断存量助手提示词是否仍需从旧版默认提示词升级为当前默认提示词：
+// 含历次默认开头之一，且尚未包含本次新增的唯一规则句（避免重复更新，不覆盖已自定义的提示词）。
+func shouldUpgradeAssistantPrompt(prompt string) bool {
+	if strings.Contains(prompt, "涉及集群容量评估") {
+		return false
+	}
+	return strings.Contains(prompt, "你是 Pixiu 平台里的中文 Kubernetes 运维助手") ||
+		strings.Contains(prompt, "你是 Pixiu 容器平台的智能小助") ||
+		strings.Contains(prompt, "你是 Pixiu 容器平台的智能助手，名字叫小P，负责直接排查、定位和给出修复建议。")
 }
 
 // RunBuiltin executes a builtin scenario agent on behalf of the platform
@@ -834,7 +803,6 @@ func validateAgentFields(
 	switch scenario {
 	case model.AgentScenarioAssistant, model.AgentScenarioInspection,
 		model.AgentScenarioAlertAnalysis, model.AgentScenarioRCA,
-		model.AgentScenarioChange, model.AgentScenarioCapacity,
 		model.AgentScenarioCustom:
 	default:
 		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("unsupported scenario %q", scenario), http.StatusBadRequest)
@@ -925,12 +893,10 @@ func modelToType(object *model.AiopsAgent) *types.AiopsAgent {
 		SystemPrompt:   object.SystemPrompt,
 		ToolsWhitelist: object.ToolsWhitelist,
 		McpServers:     object.McpServers,
-		Triggers:       object.Triggers,
 		MaxIterations:  object.MaxIterations,
 		TokenBudget:    object.TokenBudget,
 		Timeout:        object.Timeout,
 		ApprovalPolicy: object.ApprovalPolicy,
-		MemoryScope:    object.MemoryScope,
 		Builtin:        object.Builtin,
 		Enabled:        object.Enabled,
 		UserId:         object.UserId,
