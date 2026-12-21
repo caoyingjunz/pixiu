@@ -36,8 +36,14 @@ const (
 	// inspectionAgentName must match the builtin agent seeded by the agent controller.
 	inspectionAgentName        = "inspection"
 	inspectionSummaryMaxIssues = 5
-	inspectionAgentPrompt      = "执行一次 Kubernetes 集群每日巡检：检查集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常，并输出结构化巡检报告。"
 )
+
+// buildInspectionPrompt builds the input prompt for the builtin inspection
+// agent, explicitly bound to the single cluster owned by the inspection task so
+// the agent does not traverse other clusters.
+func buildInspectionPrompt(clusterName string) string {
+	return fmt.Sprintf("执行一次 Kubernetes 集群每日巡检，巡检目标集群：%s。仅针对该集群检查（集群与节点状态、异常 Pod、工作负载副本异常、资源压力与容量风险、近期 Warning 事件、证书与存储异常），不要巡检或汇报其它集群，并输出结构化巡检报告。", clusterName)
+}
 
 // InspectionRunner runs deterministic diagnostics for one inspection task's
 // cluster, persists a report linked to the task and then executes the builtin
@@ -104,7 +110,11 @@ func (r *InspectionRunner) RunTask(ctx context.Context, task *model.AiopsInspect
 	if r.runner == nil {
 		return runErr
 	}
-	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, inspectionAgentPrompt, "cron", triggerRef, summary, emit); err != nil {
+	extraContext := fmt.Sprintf("巡检目标集群：%s。本次巡检只针对该集群，所有工具调用的 cluster 参数必须使用该集群名称，不要检查或输出其它集群的结论。", task.ClusterName)
+	if strings.TrimSpace(summary) != "" {
+		extraContext += "\n" + summary
+	}
+	if _, err = r.runner.RunBuiltin(runCtx, inspectionAgentName, buildInspectionPrompt(task.ClusterName), "cron", triggerRef, extraContext, emit); err != nil {
 		return fmt.Errorf("run inspection agent: %w", err)
 	}
 	return nil
