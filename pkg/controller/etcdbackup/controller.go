@@ -183,6 +183,13 @@ func (c *controller) savePlan(ctx context.Context, clusterId, planId int64, req 
 			return fmt.Errorf("名称已存在")
 		}
 		if planId == 0 {
+			plans, err := dao.EtcdPlan().ListByCluster(ctx, clusterId)
+			if err != nil {
+				return err
+			}
+			if err = ensureSingleEtcdPlan(plans); err != nil {
+				return err
+			}
 			_, err = dao.EtcdPlan().Create(ctx, p)
 			return err
 		}
@@ -204,6 +211,14 @@ func (c *controller) savePlan(ctx context.Context, clusterId, planId int64, req 
 		}
 	}
 	return toPlan(p), nil
+}
+
+// 每个集群仅支持一个 ETCD 备份计划，创建前在集群行锁事务内校验。
+func ensureSingleEtcdPlan(plans []model.BackupPlan) error {
+	if len(plans) > 0 {
+		return fmt.Errorf("每个集群仅支持一个 ETCD 备份计划")
+	}
+	return nil
 }
 
 // 同一集群的计划变更和任务入队串行执行，事务内不访问 Kubernetes 或对象存储。
