@@ -200,7 +200,6 @@ func (c *controller) resolveAssistantAgent(ctx context.Context) *model.AiopsAgen
 		MaxIterations:  15,
 		Timeout:        300,
 		ApprovalPolicy: model.ApprovalPolicyWriteAlways,
-		MemoryScope:    "conversation",
 		Builtin:        true,
 		Enabled:        true,
 	}

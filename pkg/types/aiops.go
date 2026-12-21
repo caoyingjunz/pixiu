@@ -250,12 +250,10 @@ type AiopsAgent struct {
 	SystemPrompt   string `json:"system_prompt"`
 	ToolsWhitelist string `json:"tools_whitelist"`
 	McpServers     string `json:"mcp_servers"`
-	Triggers       string `json:"triggers"`
 	MaxIterations  int    `json:"max_iterations"`
 	TokenBudget    int64  `json:"token_budget"`
 	Timeout        int    `json:"timeout"`
 	ApprovalPolicy string `json:"approval_policy"`
-	MemoryScope    string `json:"memory_scope"`
 	Builtin        bool   `json:"builtin"`
 	Enabled        bool   `json:"enabled"`
 	UserId         int64  `json:"user_id"`
@@ -364,12 +362,10 @@ type CreateAiopsAgentRequest struct {
 	SystemPrompt   string `json:"system_prompt"`
 	ToolsWhitelist string `json:"tools_whitelist"`
 	McpServers     string `json:"mcp_servers"`
-	Triggers       string `json:"triggers"`
 	MaxIterations  int    `json:"max_iterations"`
 	TokenBudget    int64  `json:"token_budget"`
 	Timeout        int    `json:"timeout"`
 	ApprovalPolicy string `json:"approval_policy"`
-	MemoryScope    string `json:"memory_scope"`
 	Enabled        *bool  `json:"enabled"`
 }
 
@@ -384,12 +380,10 @@ type UpdateAiopsAgentRequest struct {
 	SystemPrompt   string `json:"system_prompt"`
 	ToolsWhitelist string `json:"tools_whitelist"`
 	McpServers     string `json:"mcp_servers"`
-	Triggers       string `json:"triggers"`
 	MaxIterations  int    `json:"max_iterations"`
 	TokenBudget    int64  `json:"token_budget"`
 	Timeout        int    `json:"timeout"`
 	ApprovalPolicy string `json:"approval_policy"`
-	MemoryScope    string `json:"memory_scope"`
 	Enabled        *bool  `json:"enabled"`
 }
 

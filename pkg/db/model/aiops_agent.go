@@ -27,8 +27,6 @@ const (
 	AgentScenarioInspection    = "inspection"
 	AgentScenarioAlertAnalysis = "alert_analysis"
 	AgentScenarioRCA           = "rca"
-	AgentScenarioChange        = "change_analysis"
-	AgentScenarioCapacity      = "capacity"
 	AgentScenarioCustom        = "custom"
 
 	ApprovalPolicyNever         = "never"
@@ -73,12 +71,10 @@ type AiopsAgent struct {
 	SystemPrompt   string `gorm:"column:system_prompt;type:longtext" json:"system_prompt"`
 	ToolsWhitelist string `gorm:"column:tools_whitelist;type:text" json:"tools_whitelist"`
 	McpServers     string `gorm:"column:mcp_servers;type:text" json:"mcp_servers"`
-	Triggers       string `gorm:"column:triggers;type:text" json:"triggers"`
 	MaxIterations  int    `gorm:"column:max_iterations;not null;default:15" json:"max_iterations"`
 	TokenBudget    int64  `gorm:"column:token_budget;not null;default:0" json:"token_budget"`
 	Timeout        int    `gorm:"column:timeout;not null;default:300" json:"timeout"`
 	ApprovalPolicy string `gorm:"column:approval_policy;type:varchar(32);not null;default:'write_always'" json:"approval_policy"`
-	MemoryScope    string `gorm:"column:memory_scope;type:varchar(32);not null;default:'conversation'" json:"memory_scope"`
 	Builtin        bool   `gorm:"column:builtin;not null;default:false" json:"builtin"`
 	Enabled        bool   `gorm:"column:enabled;not null;default:true" json:"enabled"`
 	UserId         int64  `gorm:"column:user_id;not null;default:0;index:idx_aiops_agents_user_id" json:"user_id"`
