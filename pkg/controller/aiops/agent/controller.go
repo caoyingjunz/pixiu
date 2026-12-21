@@ -587,6 +587,11 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 				strings.Contains(existing[0].SystemPrompt, "输出结构固定为：1) 告警解读") {
 				updates["system_prompt"] = item.SystemPrompt
 			}
+			// 巡检默认提示词升级：改为单集群限定，仅当存量仍是旧版默认提示词时同步
+			if item.Name == BuiltinAgentInspection &&
+				strings.Contains(existing[0].SystemPrompt, "巡检开始时先用 list_clusters 确认集群列表，再逐集群检查") {
+				updates["system_prompt"] = item.SystemPrompt
+			}
 			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用
 			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
 				updates["system_prompt"] = item.SystemPrompt
