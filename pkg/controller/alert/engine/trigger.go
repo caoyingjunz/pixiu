@@ -143,13 +143,18 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 }
 
 func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active *model.AlertEvent, sample MetricSample, now time.Time) error {
+	latestLabels := BuildEventLabels(rule, sample.Labels)
+	labelsChanged := latestLabels != "" && latestLabels != active.Labels
 	updates := map[string]interface{}{
 		"trigger_value": sample.Value,
+	}
+	if labelsChanged {
+		updates["labels"] = latestLabels
 	}
 
 	repeatStep := NormalizeNotifyRepeatStep(rule.NotifyRepeatStep)
 	if repeatStep == 0 {
-		if active.TriggerValue != sample.Value {
+		if active.TriggerValue != sample.Value || labelsChanged {
 			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
@@ -160,7 +165,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 		lastSent = &active.GmtCreate
 	}
 	if now.Before(lastSent.Add(time.Duration(repeatStep) * time.Minute)) {
-		if active.TriggerValue != sample.Value {
+		if active.TriggerValue != sample.Value || labelsChanged {
 			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
@@ -168,7 +173,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 
 	maxNumber := NormalizeNotifyMaxNumber(rule.NotifyMaxNumber)
 	if maxNumber > 0 && active.NotifyCurNumber >= maxNumber {
-		if active.TriggerValue != sample.Value {
+		if active.TriggerValue != sample.Value || labelsChanged {
 			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
@@ -185,6 +190,9 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	}
 
 	active.TriggerValue = sample.Value
+	if latestLabels != "" {
+		active.Labels = latestLabels
+	}
 	active.NotifyCurNumber = nextCount
 	active.LastSentAt = &now
 	active.ResourceVersion++
@@ -194,16 +202,23 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 }
 
 func (t *Trigger) sendFirstNotification(ctx context.Context, rule *model.AlertRule, active *model.AlertEvent, sample MetricSample, now time.Time) error {
+	latestLabels := BuildEventLabels(rule, sample.Labels)
 	updates := map[string]interface{}{
 		"trigger_value":     sample.Value,
 		"notify_cur_number": 1,
 		"last_sent_at":      now,
+	}
+	if latestLabels != "" && latestLabels != active.Labels {
+		updates["labels"] = latestLabels
 	}
 	if err := t.factory.Alert().Event().Update(ctx, active.Id, active.ResourceVersion, updates); err != nil {
 		return err
 	}
 
 	active.TriggerValue = sample.Value
+	if latestLabels != "" {
+		active.Labels = latestLabels
+	}
 	active.NotifyCurNumber = 1
 	active.LastSentAt = &now
 	active.ResourceVersion++
