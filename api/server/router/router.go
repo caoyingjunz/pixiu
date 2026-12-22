@@ -35,7 +35,6 @@ import (
 	appsrouter "github.com/caoyingjunz/pixiu/api/server/router/apps"
 	"github.com/caoyingjunz/pixiu/api/server/router/audit"
 	authrouter "github.com/caoyingjunz/pixiu/api/server/router/auth"
-	cicdrouter "github.com/caoyingjunz/pixiu/api/server/router/cicd"
 	"github.com/caoyingjunz/pixiu/api/server/router/cluster"
 	"github.com/caoyingjunz/pixiu/api/server/router/distribution"
 	emailrouter "github.com/caoyingjunz/pixiu/api/server/router/email"
@@ -84,7 +83,6 @@ func InstallRouters(o *options.Options) {
 		extensionrouter.NewRouter,
 		backup.NewRouter,
 		upgrade.NewRouter,
-		cicdrouter.NewRouter,
 	}
 
 	install(o, fs...)
