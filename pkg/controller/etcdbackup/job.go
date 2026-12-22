@@ -56,9 +56,9 @@ const (
 	// backupContainerName 备份脚本所在的容器，读 termination-log 回执时必须与 Job 定义一致。
 	backupContainerName = "backup"
 
-	// defaultBackupImage 是计划未指定镜像时的兜底值，需同时提供 etcdctl（或 etcdutl）与 s5cmd。
+	// defaultBackupImage 是计划未指定镜像时的兜底值，需同时提供 etcdctl（或 etcdutl）、rclone 与 s5cmd。
 	// 正常路径用计划里保存的镜像（创建页「镜像配置」），不再读 config.yaml。
-	defaultBackupImage = "crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.3"
+	defaultBackupImage = "crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.5"
 )
 
 // jobTarget 描述一次备份 Pod 要直连的 etcd 地址。
@@ -71,7 +71,7 @@ type jobTarget struct {
 func (c *controller) runBackupJob(ctx context.Context, cluster *model.Cluster, plan *model.BackupPlan, record *model.Backup) {
 	cs, err := c.clusters.GetClusterSetByName(ctx, cluster.Name)
 	if err != nil {
-		c.finishBackup(ctx, record, nil, fmt.Errorf("连接集群失败: %v", err))
+		c.finishBackup(ctx, record, nil, fmt.Errorf("连接集群失败: %w", err))
 		return
 	}
 	if err = c.startBackupJob(ctx, cs, plan, record); err != nil {
@@ -98,7 +98,7 @@ func (c *controller) startBackupJob(ctx context.Context, cs client.ClusterSet, p
 	}
 	source, err := c.storage.ResolveConfig(ctx, plan.StorageDatasourceId)
 	if err != nil {
-		return fmt.Errorf("对象存储不可用: %v", err)
+		return fmt.Errorf("对象存储不可用: %w", err)
 	}
 	if err = c.ensureBackupNamespace(ctx, cs); err != nil {
 		return err
@@ -135,7 +135,7 @@ func (c *controller) ensureBackupNamespace(ctx context.Context, cs client.Cluste
 		return nil
 	}
 	if !apierrors.IsNotFound(err) {
-		return fmt.Errorf("读取命名空间 %s 失败: %v", backupNamespace, err)
+		return fmt.Errorf("读取命名空间 %s 失败: %w", backupNamespace, err)
 	}
 	ns := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
@@ -146,13 +146,13 @@ func (c *controller) ensureBackupNamespace(ctx context.Context, cs client.Cluste
 		},
 	}
 	if _, err = namespaces.Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return fmt.Errorf("创建命名空间 %s 失败: %v", backupNamespace, err)
+		return fmt.Errorf("创建命名空间 %s 失败: %w", backupNamespace, err)
 	}
 	return nil
 }
 
 func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSet, name string, recordId int64, target *jobTarget, plan *model.BackupPlan, source *types.StorageSourceConfig) error {
-	key, err := c.privateKey(plan.KeyPem)
+	key, err := c.decryptPrivateKey(plan.KeyPem)
 	if err != nil {
 		return err
 	}
@@ -164,6 +164,8 @@ func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSe
 		secretKeys.S3AccessKey:    source.AccessKeyID,
 		secretKeys.S3SecretKey:    source.SecretAccessKey,
 		secretKeys.S3SessionToken: source.SessionToken,
+		secretKeys.S3ForcePath:    backupForcePathStyle(source.AddressingStyle, source.Endpoint, source.Provider),
+		secretKeys.S3Provider:     rcloneProvider(source.Provider),
 		secretKeys.CA:             plan.CAPem,
 		secretKeys.ClientCert:     plan.CertPem,
 		secretKeys.ClientKey:      key,
@@ -181,14 +183,14 @@ func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSe
 		StringData: data,
 	}
 	if _, err := cs.Client.CoreV1().Secrets(backupNamespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("创建备份凭证 Secret 失败: %v", err)
+		return fmt.Errorf("创建备份凭证 Secret 失败: %w", err)
 	}
 	return nil
 }
 
 func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, name, secretName string, recordId int64, image, objectKey string) error {
-	// 镜像由备份计划提供（创建页可改），历史计划没有值时用默认镜像，保证旧数据仍能执行。
-	image = firstNonEmpty(strings.TrimSpace(image), defaultBackupImage)
+	// 镜像由备份计划提供（创建页可改），历史计划没有值或仍是旧默认镜像时用默认镜像，保证旧数据仍能执行。
+	image = resolveBackupImage(image)
 	sizeLimit := resource.MustParse(backupWorkSizeLimit)
 	backoff := int32(0)
 	deadline := int64(backupJobDeadline.Seconds())
@@ -244,7 +246,7 @@ func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, 
 		},
 	}
 	if _, err := cs.Client.BatchV1().Jobs(backupNamespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
-		return fmt.Errorf("创建备份 Job 失败: %v", err)
+		return fmt.Errorf("创建备份 Job 失败: %w", err)
 	}
 	return nil
 }
@@ -283,18 +285,18 @@ type backupJobResult struct {
 }
 
 func backupResultFromPod(pod *corev1.Pod) (*backupJobResult, error) {
-	raw, terminated := podTermination(pod)
+	message, terminated := podTermination(pod)
 	result := backupJobResult{}
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &result); err != nil && pod.Status.Phase == corev1.PodSucceeded {
-			return nil, fmt.Errorf("备份结果无法解析: %v", err)
+	if message != "" {
+		if err := json.Unmarshal([]byte(message), &result); err != nil && pod.Status.Phase == corev1.PodSucceeded {
+			return nil, fmt.Errorf("备份结果无法解析: %w", err)
 		}
 	}
 	if result.Error != "" {
 		return nil, fmt.Errorf("%s", result.Error)
 	}
 	if pod.Status.Phase != corev1.PodSucceeded {
-		reason := firstNonEmpty(terminated, pod.Status.Message, pod.Status.Reason)
+		reason := firstNonEmpty(message, pod.Status.Message, terminated, pod.Status.Reason)
 		if reason == "" || reason == "Error" {
 			reason = "备份执行失败"
 		}

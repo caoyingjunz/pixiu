@@ -13,8 +13,8 @@ import (
 type BackupInterface interface {
 	Plan() BackupPlanInterface
 	Record() BackupRecordInterface
-	EtcdPlan() EtcdBackupPlanInterface
-	EtcdRecord() EtcdBackupRecordInterface
+	EtcdPlan() EtcdPlanInterface
+	EtcdRecord() EtcdRecordInterface
 	Restore() RestoreTaskInterface
 	RestoreRecord() RestoreRecordInterface
 }
@@ -63,11 +63,11 @@ func (b *backup) Plan() BackupPlanInterface {
 func (b *backup) Record() BackupRecordInterface {
 	return &backupRecord{db: b.db, kind: model.BackupKindVelero}
 }
-func (b *backup) EtcdPlan() EtcdBackupPlanInterface {
-	return &etcdBackupPlan{backupPlan{db: b.db, kind: model.BackupKindEtcd}}
+func (b *backup) EtcdPlan() EtcdPlanInterface {
+	return &etcdPlan{backupPlan: backupPlan{db: b.db, kind: model.BackupKindEtcd}}
 }
-func (b *backup) EtcdRecord() EtcdBackupRecordInterface {
-	return &etcdBackupRecord{backupRecord{db: b.db, kind: model.BackupKindEtcd}}
+func (b *backup) EtcdRecord() EtcdRecordInterface {
+	return &etcdRecord{backupRecord: backupRecord{db: b.db, kind: model.BackupKindEtcd}}
 }
 func (b *backup) Restore() RestoreTaskInterface { return &restoreTask{db: b.db} }
 func (b *backup) RestoreRecord() RestoreRecordInterface {

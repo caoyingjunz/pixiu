@@ -27,7 +27,7 @@ import (
 )
 
 // 通用 CRUD 复用 BackupPlanInterface / BackupRecordInterface，这里只声明 etcd 专属查询。
-type EtcdBackupPlanInterface interface {
+type EtcdPlanInterface interface {
 	BackupPlanInterface
 	NameExists(context.Context, int64, int64, string) (bool, error)
 	ListByCluster(context.Context, int64) ([]model.BackupPlan, error)
@@ -36,7 +36,7 @@ type EtcdBackupPlanInterface interface {
 	DeleteByCluster(context.Context, int64) error
 }
 
-type EtcdBackupRecordInterface interface {
+type EtcdRecordInterface interface {
 	BackupRecordInterface
 	ListByCluster(context.Context, int64, int64) ([]model.Backup, error)
 	ListExpired(context.Context, int64, int) ([]model.Backup, error)
@@ -46,10 +46,10 @@ type EtcdBackupRecordInterface interface {
 	ReclaimStale(context.Context, time.Time, string) (int64, error)
 }
 
-type etcdBackupPlan struct{ backupPlan }
-type etcdBackupRecord struct{ backupRecord }
+type etcdPlan struct{ backupPlan }
+type etcdRecord struct{ backupRecord }
 
-func (e *etcdBackupPlan) NameExists(ctx context.Context, clusterId, excludeId int64, name string) (bool, error) {
+func (e *etcdPlan) NameExists(ctx context.Context, clusterId, excludeId int64, name string) (bool, error) {
 	var n int64
 	err := e.db.WithContext(ctx).Model(&model.BackupPlan{}).
 		Where("kind = ? AND source_cluster_id = ? AND id <> ? AND name = ?", e.kind, clusterId, excludeId, name).
@@ -57,7 +57,7 @@ func (e *etcdBackupPlan) NameExists(ctx context.Context, clusterId, excludeId in
 	return n > 0, err
 }
 
-func (e *etcdBackupRecord) Finish(ctx context.Context, id int64, updates map[string]interface{}) error {
+func (e *etcdRecord) Finish(ctx context.Context, id int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	updates["resource_version"] = gorm.Expr("resource_version + 1")
 	r := e.db.WithContext(ctx).Model(&model.Backup{}).
@@ -69,7 +69,7 @@ func (e *etcdBackupRecord) Finish(ctx context.Context, id int64, updates map[str
 	return r.Error
 }
 
-func (e *etcdBackupPlan) ListByCluster(ctx context.Context, clusterId int64) ([]model.BackupPlan, error) {
+func (e *etcdPlan) ListByCluster(ctx context.Context, clusterId int64) ([]model.BackupPlan, error) {
 	var o []model.BackupPlan
 	err := e.db.WithContext(ctx).
 		Where("kind = ? AND source_cluster_id = ?", e.kind, clusterId).
@@ -77,20 +77,20 @@ func (e *etcdBackupPlan) ListByCluster(ctx context.Context, clusterId int64) ([]
 	return o, err
 }
 
-func (e *etcdBackupPlan) ListEnabled(ctx context.Context) ([]model.BackupPlan, error) {
+func (e *etcdPlan) ListEnabled(ctx context.Context) ([]model.BackupPlan, error) {
 	var o []model.BackupPlan
 	err := e.db.WithContext(ctx).Select("id", "source_cluster_id", "schedule", "gmt_create", "last_run_at", "updated_by").
 		Where("kind = ? AND enabled = ?", e.kind, true).Find(&o).Error
 	return o, err
 }
 
-func (e *etcdBackupPlan) DeleteByCluster(ctx context.Context, clusterId int64) error {
+func (e *etcdPlan) DeleteByCluster(ctx context.Context, clusterId int64) error {
 	return e.db.WithContext(ctx).
 		Where("kind = ? AND source_cluster_id = ?", e.kind, clusterId).
 		Delete(&model.BackupPlan{}).Error
 }
 
-func (e *etcdBackupRecord) ListByCluster(ctx context.Context, clusterId, planId int64) ([]model.Backup, error) {
+func (e *etcdRecord) ListByCluster(ctx context.Context, clusterId, planId int64) ([]model.Backup, error) {
 	var o []model.Backup
 	tx := e.db.WithContext(ctx).
 		Where("kind = ? AND source_cluster_id = ?", e.kind, clusterId).
@@ -102,7 +102,7 @@ func (e *etcdBackupRecord) ListByCluster(ctx context.Context, clusterId, planId 
 	return o, err
 }
 
-func (e *etcdBackupRecord) ListExpired(ctx context.Context, planId int64, keep int) ([]model.Backup, error) {
+func (e *etcdRecord) ListExpired(ctx context.Context, planId int64, keep int) ([]model.Backup, error) {
 	var o []model.Backup
 	err := e.db.WithContext(ctx).Select("id", "storage_datasource_id", "storage_bucket", "object_key").
 		Where("kind = ? AND plan_id = ? AND status = ?", e.kind, planId, model.BackupStatusCompleted).
@@ -110,13 +110,13 @@ func (e *etcdBackupRecord) ListExpired(ctx context.Context, planId int64, keep i
 	return o, err
 }
 
-func (e *etcdBackupRecord) DeleteByCluster(ctx context.Context, clusterId int64) error {
+func (e *etcdRecord) DeleteByCluster(ctx context.Context, clusterId int64) error {
 	return e.db.WithContext(ctx).
 		Where("kind = ? AND source_cluster_id = ?", e.kind, clusterId).
 		Delete(&model.Backup{}).Error
 }
 
-func (e *etcdBackupRecord) HasRunning(ctx context.Context, clusterId, planId int64) (bool, error) {
+func (e *etcdRecord) HasRunning(ctx context.Context, clusterId, planId int64) (bool, error) {
 	var n int64
 	tx := e.db.WithContext(ctx).Model(&model.Backup{}).
 		Where("kind = ? AND source_cluster_id = ? AND status IN ?",
@@ -130,7 +130,7 @@ func (e *etcdBackupRecord) HasRunning(ctx context.Context, clusterId, planId int
 
 // ReclaimStale 把所有超过截止时间仍未结束的记录标记为失败，不按集群限定：
 // 计划可能被禁用、集群可能被删，只扫启用计划会漏掉僵死记录。
-func (e *etcdBackupRecord) ReclaimStale(ctx context.Context, cutoff time.Time, message string) (int64, error) {
+func (e *etcdRecord) ReclaimStale(ctx context.Context, cutoff time.Time, message string) (int64, error) {
 	now := time.Now()
 	res := e.db.WithContext(ctx).Model(&model.Backup{}).
 		Where("kind = ? AND status IN ? AND started_at IS NOT NULL AND started_at < ?",

@@ -71,10 +71,10 @@ var etcdClientCertCandidates = []struct {
 	},
 }
 
-// ReadNodeCerts 依次尝试集群的控制面节点，返回第一台读到的可用证书。
+// GetNodeCerts 依次尝试集群的控制面节点，返回第一台读到的可用证书。
 // 证书只从固定的 /etc/kubernetes/pki 路径读取，不接受调用方传入路径。
-func (c *controller) ReadNodeCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error) {
-	cluster, err := c.cluster(ctx, clusterId)
+func (c *controller) GetNodeCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error) {
+	cluster, err := c.getAuthorizedCluster(ctx, clusterId)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func isControlPlaneNode(labels map[string]string) bool {
 func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBackupNodeCerts, error) {
 	var auth types.PlanNodeAuth
 	if err := auth.Unmarshal(node.Auth); err != nil {
-		return nil, fmt.Errorf("解析节点认证失败: %v", err)
+		return nil, fmt.Errorf("解析节点认证失败: %w", err)
 	}
 	req, err := sshutil.ResolveAuth(&auth)
 	if err != nil {
@@ -200,7 +200,7 @@ func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBac
 	req.Host = node.Ip
 	sshClient, err := sshutil.NewSSHClient(req)
 	if err != nil {
-		return nil, fmt.Errorf("SSH 连接失败: %v", err)
+		return nil, fmt.Errorf("SSH 连接失败: %w", err)
 	}
 	defer sshClient.Close()
 
@@ -210,7 +210,7 @@ func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBac
 
 	caPem, err := reader.read(readCtx, etcdCAHostFile)
 	if err != nil {
-		return nil, fmt.Errorf("读取 %s 失败: %v", etcdCAHostFile, err)
+		return nil, fmt.Errorf("读取 %s 失败: %w", etcdCAHostFile, err)
 	}
 	for _, candidate := range etcdClientCertCandidates {
 		certPem, certErr := reader.read(readCtx, candidate.Cert)
@@ -281,7 +281,7 @@ func (r *nodeFileReader) read(ctx context.Context, path string) (string, error) 
 		}
 		data, err := base64.StdEncoding.DecodeString(output)
 		if err != nil {
-			return "", fmt.Errorf("证书内容解码失败: %v", err)
+			return "", fmt.Errorf("证书内容解码失败: %w", err)
 		}
 		if len(data) == 0 {
 			return "", fmt.Errorf("证书内容为空")

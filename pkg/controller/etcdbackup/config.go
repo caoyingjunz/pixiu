@@ -33,7 +33,7 @@ func (c *controller) encryptionKey() []byte {
 	return encryptutil.DeriveKey(firstNonEmpty(c.cc.Default.EncryptKey, "pixiu-etcd:"+c.cc.Default.JWTKey))
 }
 
-func (c *controller) privateKey(value string) (string, error) {
+func (c *controller) decryptPrivateKey(value string) (string, error) {
 	// 兼容开发阶段已保存的 PEM，计划再次保存时会加密。
 	if value == "" || strings.HasPrefix(strings.TrimSpace(value), "-----BEGIN ") {
 		return value, nil
@@ -57,16 +57,13 @@ func endpointURL(raw string) (string, error) {
 
 // configureTarget 统一处理备份计划的目标 etcd：地址显式填写并校验，证书一律由前端提交 PEM 落库，
 // 不再区分集群类型（自建/标准）与拓扑（stacked/external）。
-func (c *controller) configureTarget(p *model.BackupPlan, req *types.EtcdBackupPlanRequest) error {
+func (c *controller) configureTarget(p *model.BackupPlan, req *types.CreateEtcdBackupPlanRequest) error {
 	if req.Endpoints != nil {
 		p.Endpoints = strings.Join(splitCSV(strings.Join(req.Endpoints, ",")), ",")
 	}
 	if p.Endpoints == "" && p.Enabled {
 		return fmt.Errorf("请填写 etcd 地址")
 	}
-	// 统一模型：topology/cert_source 固定落库值，仅保留 DB 列兼容，不再参与任何分支判断。
-	p.Topology = model.EtcdBackupTopologyExternal
-	p.CertSource = model.EtcdBackupCertSourceManual
 	if p.Endpoints != "" {
 		items := splitCSV(p.Endpoints)
 		for i := range items {
@@ -79,7 +76,7 @@ func (c *controller) configureTarget(p *model.BackupPlan, req *types.EtcdBackupP
 		p.Endpoints = strings.Join(items, ",")
 	}
 	p.CAPem, p.CertPem = firstNonEmpty(req.CAPem, p.CAPem), firstNonEmpty(req.CertPem, p.CertPem)
-	key, err := c.privateKey(firstNonEmpty(req.KeyPem, p.KeyPem))
+	key, err := c.decryptPrivateKey(firstNonEmpty(req.KeyPem, p.KeyPem))
 	if err != nil {
 		return err
 	}
@@ -97,21 +94,10 @@ func (c *controller) configureTarget(p *model.BackupPlan, req *types.EtcdBackupP
 	return err
 }
 
-// clusterKindOf 把落库的证书来源还原成表单的集群类型，供编辑态回填。
-//
-// Deprecated: 统一备份模型后不再区分集群类型，新计划固定为 manual（返回标准集群），
-// 仅保留以兼容旧前端与历史数据，待前端移除 cluster_kind 后删除。
-func clusterKindOf(source string) int {
-	if source == model.EtcdBackupCertSourceManual {
-		return int(model.ClusterTypeStandard)
-	}
-	return int(model.ClusterTypeCustom)
-}
-
 // checkClientCert 校验证书与私钥是否配对、CA 是否合法；直连 etcd 已移除，只需校验结果。
 func checkClientCert(caPem, certPem, keyPem string) error {
 	if _, err := tls.X509KeyPair([]byte(certPem), []byte(keyPem)); err != nil {
-		return fmt.Errorf("客户端证书无效: %v", err)
+		return fmt.Errorf("客户端证书无效: %w", err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM([]byte(caPem)) {

@@ -202,9 +202,10 @@ func SetUserToContext(c *gin.Context, user *model.User) {
 	c.Set(userKey, user)
 }
 
-// ContextWithUser copies the login user onto a plain context.
-// Use it for background work after the HTTP request has finished.
-func ContextWithUser(ctx context.Context, user *model.User) context.Context {
+// WithUserContext returns a copy of ctx carrying the authenticated user, so
+// standard net/http handlers (for example MCP transports) can read it from
+// r.Context() via GetUserFromContext.
+func WithUserContext(ctx context.Context, user *model.User) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}

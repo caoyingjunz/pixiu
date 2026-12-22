@@ -32,17 +32,6 @@ const (
 	BackupTriggerSchedule = "schedule"
 )
 
-// etcd 拓扑：stacked 是 kubeadm 默认的静态 Pod，external 是自建/托管的独立 etcd。
-const (
-	EtcdBackupTopologyStacked  = "stacked"
-	EtcdBackupTopologyExternal = "external"
-)
-
-const (
-	EtcdBackupCertSourceManual = "manual" // 标准集群：证书由用户上传
-	EtcdBackupCertSourceNode   = "node"   // 自建集群：读控制面节点上的证书
-)
-
 type RestoreStatus string
 
 const (
@@ -85,9 +74,7 @@ type BackupPlan struct {
 	// Image 是该计划备份 Pod 使用的 pixiu-cli 镜像，按计划可改，不再读全局 config.yaml。
 	RetentionCount int        `gorm:"not null;default:0" json:"retention_count"`
 	Prefix         string     `gorm:"type:varchar(256)" json:"prefix"`
-	Topology       string     `gorm:"type:varchar(32)" json:"topology"`
 	Endpoints      string     `gorm:"type:text" json:"endpoints"`
-	CertSource     string     `gorm:"type:varchar(16)" json:"cert_source"`
 	Image          string     `gorm:"type:varchar(256)" json:"image"`
 	CAPem          string     `gorm:"type:longtext" json:"-"`
 	CertPem        string     `gorm:"type:longtext" json:"-"`
@@ -124,7 +111,6 @@ type Backup struct {
 	Name string `gorm:"type:varchar(128)" json:"name"`
 	// Trigger 记录是由手动触发还是定时触发。列名避开 MySQL 关键字 trigger。
 	Trigger     string `gorm:"column:trigger_mode;type:varchar(16)" json:"trigger"`
-	Topology    string `gorm:"type:varchar(32)" json:"topology"`
 	ObjectKey   string `gorm:"type:varchar(512)" json:"object_key"`
 	SizeBytes   int64  `gorm:"default:0" json:"size_bytes"`
 	SHA256      string `gorm:"type:varchar(64)" json:"sha256"`
