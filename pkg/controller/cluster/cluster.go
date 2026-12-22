@@ -529,6 +529,14 @@ func (c *cluster) Delete(ctx context.Context, cid int64, skipCheck bool) error {
 		return errors.ErrServerInternal
 	}
 
+	// etcd 备份的计划和记录跟随集群清理；对象存储里的快照不在此时删除
+	if err = c.factory.Backup().EtcdRecord().DeleteByCluster(ctx, cid); err != nil {
+		klog.Warningf("failed to delete etcd backup records of cluster(%d): %v", cid, err)
+	}
+	if err = c.factory.Backup().EtcdPlan().DeleteByCluster(ctx, cid); err != nil {
+		klog.Warningf("failed to delete etcd backup plans of cluster(%d): %v", cid, err)
+	}
+
 	// 扩容节点解绑回主机池（非核心数据，失败仅告警）
 	if err = c.unbindExpansionNodes(ctx, cid); err != nil {
 		klog.Warningf("failed to unbind expansion nodes of cluster(%d): %v", cid, err)
@@ -769,7 +777,8 @@ func (c *cluster) WatchPodLog(ctx context.Context, cluster string, namespace str
 			return fmt.Errorf("invalid pod log sinceTime: %w", parseErr)
 		}
 		logOptions.SinceTime = &metav1.Time{Time: parsedSinceTime}
-	} else {
+	}
+	if tailLine > 0 {
 		logOptions.TailLines = &tailLine
 	}
 
@@ -863,7 +872,7 @@ func (c *cluster) ReRunJob(ctx context.Context, cluster string, namespace string
 		break
 	}
 	if jobErr != nil {
-		return fmt.Errorf("failed to rerun job(%s) %v", jobName, err)
+		return fmt.Errorf("failed to rerun job(%s) %v", jobName, jobErr)
 	}
 
 	return nil

@@ -37,7 +37,9 @@ import (
 )
 
 const (
-	timeLayout = "2006-01-02 15:04:05.999999999"
+	// timeLayout 输出带时区偏移的 RFC3339 时间（UTC 为 Z，CST 为 +08:00），
+	// 保证输出的是"真实时刻"而非无时区墙钟串，前端可按浏览器本地时区正确渲染。
+	timeLayout = time.RFC3339Nano
 
 	MsgData   = '1'
 	MsgResize = '2'

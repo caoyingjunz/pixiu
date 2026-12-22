@@ -77,15 +77,22 @@ func ParseToken(tokenStr string, jwtKey []byte) (*Claims, error) {
 	return nil, fmt.Errorf("failed to parse token")
 }
 
+// WSTokenCookie 浏览器 WebSocket 握手无法自定义 Authorization 时使用的兜底通道。
+// 前端会把 access token 同步写入该 Cookie（Path=/pixiu/kubeproxy; SameSite=Strict），
+// 用于部分网关剥离 Sec-WebSocket-Protocol 头的部署环境。
+const WSTokenCookie = "pixiu-ws-token"
+
 // ExtractToken 从请求头中获取 token
 func ExtractToken(c *gin.Context, ws bool) (string, error) {
 	emptyFunc := func(t string) bool { return len(t) == 0 }
 	if ws {
-		wsToken := c.GetHeader("Sec-WebSocket-Protocol")
-		if emptyFunc(wsToken) {
-			return "", fmt.Errorf("authorization header is not provided")
+		if v := c.GetHeader("Sec-WebSocket-Protocol"); len(v) > 0 {
+			return v, nil
 		}
-		return wsToken, nil
+		if v, err := c.Cookie(WSTokenCookie); err == nil && len(v) > 0 {
+			return v, nil
+		}
+		return "", fmt.Errorf("websocket token is not provided (Sec-WebSocket-Protocol / cookie %s missing)", WSTokenCookie)
 	}
 
 	token := c.GetHeader("Authorization")

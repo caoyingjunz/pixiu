@@ -18,6 +18,7 @@ package query
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,6 +48,8 @@ type Request struct {
 type Client struct {
 	factory    db.ShareDaoFactory
 	httpClient *http.Client
+	// insecureClient 用于开启了「跳过证书校验」的数据源（自签/内网 CA）
+	insecureClient *http.Client
 }
 
 func NewClient(factory db.ShareDaoFactory) *Client {
@@ -55,7 +58,29 @@ func NewClient(factory db.ShareDaoFactory) *Client {
 		httpClient: &http.Client{
 			Timeout: defaultHTTPTimeout,
 		},
+		insecureClient: &http.Client{
+			Timeout:   defaultHTTPTimeout,
+			Transport: newInsecureTransport(),
+		},
 	}
+}
+
+// newInsecureTransport 构建跳过证书校验的 transport。
+func newInsecureTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{
+		InsecureSkipVerify: true,             //nolint:gosec // 自签或内网 CA 场景由用户显式开启
+		MinVersion:         tls.VersionTLS12, // 公有云托管服务的最低要求
+	}
+	return transport
+}
+
+// clientFor 按端点 TLS 配置选择 HTTP 客户端。
+func (c *Client) clientFor(ep *Endpoint) *http.Client {
+	if ep != nil && ep.TLSSkipVerify {
+		return c.insecureClient
+	}
+	return c.httpClient
 }
 
 // Do 根据 datasource.external / cluster_name / sub_type 路由请求。
@@ -105,7 +130,7 @@ func (c *Client) doExternal(ctx context.Context, ep *Endpoint, method string, re
 	}
 	applyAuthAndHeaders(httpReq, ep, req.Headers)
 
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := c.clientFor(ep).Do(httpReq)
 	if err != nil {
 		return nil, 0, err
 	}

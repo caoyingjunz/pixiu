@@ -18,11 +18,12 @@ package controller
 
 import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
+	"github.com/caoyingjunz/pixiu/pkg/controller/access"
 	"github.com/caoyingjunz/pixiu/pkg/controller/agent"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert"
 	"github.com/caoyingjunz/pixiu/pkg/controller/apiresource"
 	"github.com/caoyingjunz/pixiu/pkg/controller/apps"
-	"github.com/caoyingjunz/pixiu/pkg/controller/assistant"
 	"github.com/caoyingjunz/pixiu/pkg/controller/audit"
 	"github.com/caoyingjunz/pixiu/pkg/controller/auth"
 	"github.com/caoyingjunz/pixiu/pkg/controller/backup"
@@ -32,6 +33,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/datasource"
 	"github.com/caoyingjunz/pixiu/pkg/controller/distribution"
 	"github.com/caoyingjunz/pixiu/pkg/controller/email"
+	"github.com/caoyingjunz/pixiu/pkg/controller/etcdbackup"
 	extensioncontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension"
 	"github.com/caoyingjunz/pixiu/pkg/controller/helm"
 	"github.com/caoyingjunz/pixiu/pkg/controller/node"
@@ -58,14 +60,16 @@ type PixiuInterface interface {
 	agent.AgentGetter
 	datasource.Getter
 	runner.RunnerGetter
-	assistant.Getter
+	aiops.Getter
 	alert.Getter
 	email.Getter
 	auth.Getter
+	access.Getter
 	backup.Getter
 	extensioncontroller.Getter
 	apps.Getter
 	clusterexpand.Getter
+	etcdbackup.Getter
 	upgrade.Getter
 	cicd.Getter
 }
@@ -73,6 +77,9 @@ type PixiuInterface interface {
 type pixiu struct {
 	cc      config.Config
 	factory db.ShareDaoFactory
+
+	// aiops 持有 MCP 工具注册表与 MCP Server，需要跨请求复用（SSE 会话/外部工具缓存），必须单例
+	aiopsCtrl aiops.Interface
 
 	// extension 扩展能力父接口，内部持有 redis 等子模块的单例 controller
 	extension extensioncontroller.Interface
@@ -87,11 +94,11 @@ func (p *pixiu) APIResource() apiresource.Interface {
 func (p *pixiu) User() user.Interface             { return user.NewUser(p.cc, p.factory) }
 func (p *pixiu) Plan() plan.Interface             { return plan.NewPlan(p.cc, p.factory) }
 func (p *pixiu) Node() node.Interface             { return node.NewNode(p.cc, p.factory) }
-func (p *pixiu) Audit() audit.Interface           { return audit.NewAudit(p.cc, p.factory) }
+func (p *pixiu) Audit() audit.Interface           { return audit.NewAudit(p.factory) }
 func (p *pixiu) Helm() helm.Interface             { return helm.NewHelm(p.factory) }
 func (p *pixiu) Agent() agent.Interface           { return agent.NewAgent(p.cc, p.factory) }
 func (p *pixiu) Datasource() datasource.Interface { return datasource.New(p.cc, p.factory) }
-func (p *pixiu) Assistant() assistant.Interface   { return assistant.New(p.cc, p.factory) }
+func (p *pixiu) Aiops() aiops.Interface           { return p.aiopsCtrl }
 func (p *pixiu) Alert() alert.Interface           { return alert.New(p.cc, p.factory) }
 func (p *pixiu) Email() email.Interface {
 	return email.New(p.cc, p.factory)
@@ -99,8 +106,14 @@ func (p *pixiu) Email() email.Interface {
 func (p *pixiu) Auth() auth.Interface {
 	return auth.New(p.cc, p.factory)
 }
+func (p *pixiu) Access() access.Interface {
+	return access.NewAccess(p.cc, p.factory)
+}
 func (p *pixiu) Backup() backup.Interface {
 	return backup.New(p.cc, p.factory, p.Cluster(), p.Extension().ObjectStorage())
+}
+func (p *pixiu) EtcdBackup() etcdbackup.Interface {
+	return etcdbackup.New(p.cc, p.factory, p.Cluster(), p.Extension().ObjectStorage())
 }
 func (p *pixiu) ClusterExpand() clusterexpand.Interface {
 	return clusterexpand.New(p.cc, p.factory)
@@ -126,6 +139,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) PixiuInterface {
 	return &pixiu{
 		cc:        cfg,
 		factory:   f,
+		aiopsCtrl: aiops.New(cfg, f),
 		extension: extensioncontroller.New(cfg, f),
 	}
 }

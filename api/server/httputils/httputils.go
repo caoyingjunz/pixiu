@@ -202,6 +202,19 @@ func SetUserToContext(c *gin.Context, user *model.User) {
 	c.Set(userKey, user)
 }
 
+// WithUserContext returns a copy of ctx carrying the authenticated user, so
+// standard net/http handlers (for example MCP transports) can read it from
+// r.Context() via GetUserFromContext.
+func WithUserContext(ctx context.Context, user *model.User) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if user == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, userKey, user)
+}
+
 const auditOperatorKey = "audit_operator"
 
 // SetAuditOperator 设置审计操作人（用于登录等未认证请求的场景）。

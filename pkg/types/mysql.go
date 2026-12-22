@@ -114,9 +114,10 @@ type MySQLIndex struct {
 
 // MySQLQueryRequest SQL 控制台执行请求
 type MySQLQueryRequest struct {
-	Database string `json:"database"` // 执行库（可空表示实例级）
-	SQL      string `json:"sql" binding:"required"`
-	Limit    int64  `json:"limit,omitempty"` // SELECT 结果行数上限，缺省/超限时归一化
+	Database       string `json:"database"` // 执行库（可空表示实例级）
+	SQL            string `json:"sql" binding:"required"`
+	Limit          int64  `json:"limit,omitempty"`           // SELECT 结果行数上限，缺省/超限时归一化
+	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"` // 查询超时（秒）；不传默认 60，0 表示不限制，最大 900
 }
 
 // MySQLQueryResult SQL 执行结果
@@ -131,13 +132,11 @@ type MySQLQueryResult struct {
 
 // MySQLExecuteBatchRequest SQL 控制台批量执行请求：原始文本一次提交，服务端拆分并逐条执行
 type MySQLExecuteBatchRequest struct {
-	Database string `json:"database"` // 执行库（可空表示实例级）
-	SQL      string `json:"sql" binding:"required"`
-	Limit    int64  `json:"limit,omitempty"` // 每条 SELECT 结果行数上限，缺省/超限时归一化
+	Database       string `json:"database"` // 执行库（可空表示实例级）
+	SQL            string `json:"sql" binding:"required"`
+	Limit          int64  `json:"limit,omitempty"`           // 每条 SELECT 结果行数上限，缺省/超限时归一化
+	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"` // 批量执行超时（秒）；不传默认 60，0 表示不限制，最大 900
 }
-
-// MySQLImportMaxBytes matches the default Nginx client_max_body_size of 100m.
-const MySQLImportMaxBytes = 100 << 20
 
 // MySQLExecuteBatchItem 单条语句的执行结果；ok=false 时 Error 携带错误信息
 type MySQLExecuteBatchItem struct {

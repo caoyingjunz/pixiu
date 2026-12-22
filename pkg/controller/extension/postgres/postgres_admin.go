@@ -1,3 +1,19 @@
+/*
+Copyright 2026 The Pixiu Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package postgres
 
 import (
@@ -9,30 +25,41 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
+	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/pkg/controller/extension/sqlbackup"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/sqlaudit"
 )
 
 const (
-	maxConsoleSQLBytes  = 64 << 10 // 控制台请求 SQL 长度上限，导入使用独立上限
-	defaultQueryLimit   = 500      // SELECT 结果缺省行数上限
-	maxQueryLimit       = 10000    // SELECT 结果最大行数上限
-	maxCellValueRunes   = 4096     // 结果单元格最大显示长度（rune）
-	maxBatchStatements  = 50       // 批量执行单次最大语句条数
-	maxSlowPageSize     = 100      // 慢查询分页单页上限
-	defaultSlowPageSize = 20       // 慢查询缺省页大小
-	pgOpTimeout         = 10 * time.Second
-	pgQueryTimeout      = 30 * time.Second
+	maxConsoleSQLBytes           = 64 << 10 // 控制台请求 SQL 长度上限，导入使用独立上限
+	defaultQueryLimit            = 500      // SELECT 结果缺省行数上限
+	maxQueryLimit                = 10000    // SELECT 结果最大行数上限
+	maxCellValueRunes            = 4096     // 结果单元格最大显示长度（rune）
+	maxBatchStatements           = 50       // 批量执行单次最大语句条数
+	maxSlowPageSize              = 100      // 慢查询分页单页上限
+	defaultSlowPageSize          = 20       // 慢查询缺省页大小
+	pgOpTimeout                  = 10 * time.Second
+	pgQueryTimeout               = 30 * time.Second
+	pgConsoleQueryTimeoutDefault = 60 * time.Second // SQL 控制台查询默认超时（请求可传 timeout_seconds 覆盖）
+	pgConsoleQueryTimeoutMax     = 15 * time.Minute // SQL 控制台查询可配置的最大超时
+	maxBackupRows                = 10000
 )
 
 var readOnlyKeywords = map[string]struct{}{
 	"SELECT": {}, "WITH": {}, "EXPLAIN": {}, "ANALYZE": {}, "SHOW": {},
+}
+
+// pgForwardKeywords 首关键字命中后仍需检查是否包裹写语句（WITH…DELETE、EXPLAIN ANALYZE DELETE 等）
+var pgForwardKeywords = map[string]struct{}{
+	"WITH": {}, "EXPLAIN": {}, "ANALYZE": {},
 }
 
 // allowedPrivileges PG GRANT 权限白名单
@@ -43,7 +70,7 @@ var allowedPrivileges = map[string]struct{}{
 }
 
 var (
-	pgIdentPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_$]{0,62}$`)
+	pgIdentPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_$-]{0,62}$`)
 	pgParameterPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
@@ -81,8 +108,15 @@ func pgFirstKeyword(sqlText string) string {
 }
 
 func pgIsReadOnly(sqlText string) bool {
-	_, ok := readOnlyKeywords[pgFirstKeyword(sqlText)]
-	return ok
+	keyword := pgFirstKeyword(sqlText)
+	if _, ok := readOnlyKeywords[keyword]; !ok {
+		return false
+	}
+	// WITH/EXPLAIN/ANALYZE 可包裹写语句，需确认语句体内不含写操作关键字
+	if _, ok := pgForwardKeywords[keyword]; ok {
+		return !sqlaudit.ContainsWriteKeyword(sqlText)
+	}
+	return true
 }
 
 func pgHasMultipleStatements(sqlText string) bool {
@@ -263,8 +297,20 @@ func pgConvertCellValue(v interface{}) interface{} {
 }
 
 func pgTruncateRunes(s string) string {
-	if runes := []rune(s); len(runes) > maxCellValueRunes {
-		return string(runes[:maxCellValueRunes]) + "...[truncated]"
+	// 字节长度不超过上限时，rune 数一定不超过上限：绝大多数单元格走零分配快速路径
+	if len(s) <= maxCellValueRunes {
+		return s
+	}
+	count := 0
+	for offset := range s {
+		if count == maxCellValueRunes {
+			prefix := s[:offset]
+			if !utf8.ValidString(prefix) {
+				prefix = string([]rune(prefix))
+			}
+			return prefix + "...[truncated]"
+		}
+		count++
 	}
 	return s
 }
@@ -276,13 +322,15 @@ func pgFillQueryResult(rows *sql.Rows, limit int64, result *types.PostgresQueryR
 	}
 	result.Columns = columns
 
+	ptrs := make([]interface{}, len(columns))
 	fetched := int64(0)
+	result.Rows = make([][]interface{}, 0, limit)
 	for rows.Next() {
-		if fetched >= limit+1 {
+		if fetched >= limit {
+			result.Truncated = true
 			break
 		}
 		values := make([]interface{}, len(columns))
-		ptrs := make([]interface{}, len(columns))
 		for i := range values {
 			ptrs[i] = &values[i]
 		}
@@ -290,19 +338,14 @@ func pgFillQueryResult(rows *sql.Rows, limit int64, result *types.PostgresQueryR
 			return err
 		}
 		fetched++
-		if fetched > limit {
-			break
-		}
-		row := make([]interface{}, len(columns))
 		for i, v := range values {
-			row[i] = pgConvertCellValue(v)
+			values[i] = pgConvertCellValue(v)
 		}
-		result.Rows = append(result.Rows, row)
+		result.Rows = append(result.Rows, values)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	result.Truncated = fetched > limit
 	return nil
 }
 
@@ -359,6 +402,28 @@ func wrapPgErr(err error) error {
 
 func pgQueryContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, pgQueryTimeout)
+}
+
+// pgConsoleTimeout SQL 控制台查询超时：未传按默认 60 秒，0 表示不限制，超过上限按上限收敛
+func pgConsoleTimeout(seconds *int) time.Duration {
+	if seconds == nil {
+		return pgConsoleQueryTimeoutDefault
+	}
+	if *seconds <= 0 {
+		return 0
+	}
+	if *seconds >= int(pgConsoleQueryTimeoutMax/time.Second) {
+		return pgConsoleQueryTimeoutMax
+	}
+	return time.Duration(*seconds) * time.Second
+}
+
+func pgConsoleQueryContext(ctx context.Context, seconds *int) (context.Context, context.CancelFunc) {
+	timeout := pgConsoleTimeout(seconds)
+	if timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 func pgOpContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -439,13 +504,14 @@ func (c *controller) ExecuteSQL(ctx context.Context, id int64, q *types.Postgres
 			return nil, err
 		}
 	}
+	httputils.ApplySQLAudit(ctx, readOnly, q.Database, q.SQL)
 
 	dbConn, _, err := c.connTo(ctx, id, q.Database)
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := pgQueryContext(ctx)
+	ctx, cancel := pgConsoleQueryContext(ctx, q.TimeoutSeconds)
 	defer cancel()
 
 	conn, err := dbConn.Conn(ctx)
@@ -480,21 +546,25 @@ func (c *controller) ExecuteBatchSQL(ctx context.Context, id int64, req *types.P
 	}
 
 	// 写语句门禁
+	mutating := make([]string, 0, len(statements))
 	for _, st := range statements {
 		if !pgIsReadOnly(st.Text) {
-			if err := requireAdmin(ctx); err != nil {
-				return nil, err
-			}
-			break
+			mutating = append(mutating, st.Text)
 		}
 	}
+	if len(mutating) > 0 {
+		if err := requireAdmin(ctx); err != nil {
+			return nil, err
+		}
+	}
+	httputils.ApplySQLAudit(ctx, len(mutating) == 0, req.Database, mutating...)
 
 	dbConn, _, err := c.connTo(ctx, id, req.Database)
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := pgQueryContext(ctx)
+	ctx, cancel := pgConsoleQueryContext(ctx, req.TimeoutSeconds)
 	defer cancel()
 
 	conn, err := dbConn.Conn(ctx)
@@ -551,21 +621,47 @@ func getPgTableDetail(ctx context.Context, dbConn *sql.DB, schema, table string)
 
 	detail := &types.PostgresTableDetail{Name: table, Schema: schema}
 
-	// 表体积与行数估算（顺带取 relkind，供前端区分基表/视图/序列）
-	_ = dbConn.QueryRowContext(ctx,
-		`select coalesce(c.reltuples,0)::bigint, pg_total_relation_size(c.oid), c.relkind,
-			exists (select 1 from pg_catalog.pg_inherits where inhparent=c.oid)
-		from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname=$1 and c.relname=$2`,
-		schema, table).Scan(&detail.Rows, &detail.SizeBytes, &detail.RelKind, &detail.HasChildren)
+	var (
+		wg          sync.WaitGroup
+		colErr      error
+		idxErr      error
+		fkErr       error
+		viewDDL     string
+		columns     []types.PostgresColumn
+		indexes     []types.PostgresIndex
+		foreignKeys []types.PostgresForeignKey
+	)
 
-	// 列信息（使用 pg_catalog 避免 information_schema 域类型问题）
-	colRows, err := dbConn.QueryContext(ctx, `
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		_ = dbConn.QueryRowContext(ctx,
+			`select coalesce(c.reltuples,0)::bigint, pg_total_relation_size(c.oid), c.relkind,
+				exists (select 1 from pg_catalog.pg_inherits where inhparent=c.oid)
+			from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname=$1 and c.relname=$2`,
+			schema, table).Scan(&detail.Rows, &detail.SizeBytes, &detail.RelKind, &detail.HasChildren)
+		if detail.RelKind == "v" || detail.RelKind == "m" {
+			viewDDL = pgViewDDL(ctx, dbConn, schema, table, detail.RelKind)
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		rows, err := dbConn.QueryContext(ctx, `
 SELECT a.attname,
        format_type(a.atttypid, a.atttypmod),
        coalesce(t.typname, ''),
        a.attnotnull,
        coalesce(pg_get_expr(d.adbin, d.adrelid), ''),
-       a.attnum
+       a.attnum,
+       coalesce(pg_catalog.col_description(a.attrelid, a.attnum), ''),
+       exists (
+         SELECT 1
+         FROM pg_index ix
+         WHERE ix.indrelid = a.attrelid
+           AND ix.indisprimary
+           AND a.attnum = ANY(ix.indkey)
+       )
 FROM pg_attribute a
 JOIN pg_class c ON c.oid = a.attrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -573,61 +669,30 @@ LEFT JOIN pg_type t ON t.oid = a.atttypid
 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
 WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`, schema, table)
-	if err != nil {
-		return nil, wrapPgErr(err)
-	}
-	defer colRows.Close()
-
-	// 先查主键列（使用 pg_catalog 避免 information_schema 域类型问题）
-	pkCols := map[string]bool{}
-	pkRows, err := dbConn.QueryContext(ctx, `
-SELECT a.attname
-FROM pg_index ix
-JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ANY(ix.indkey)
-JOIN pg_class c ON c.oid = ix.indrelid
-JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = $1 AND c.relname = $2 AND ix.indisprimary`, schema, table)
-	if err == nil {
-		defer pkRows.Close()
-		for pkRows.Next() {
-			var col string
-			_ = pkRows.Scan(&col)
-			pkCols[col] = true
+		if err != nil {
+			colErr = wrapPgErr(err)
+			return
 		}
-	}
-
-	// 查列注释
-	colComments := map[string]string{}
-	commentRows, err := dbConn.QueryContext(ctx, `
-SELECT a.attname, coalesce(pg_catalog.col_description(c.oid, a.attnum), '')
-FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped`, schema, table)
-	if err == nil {
-		defer commentRows.Close()
-		for commentRows.Next() {
-			var name, comment string
-			_ = commentRows.Scan(&name, &comment)
-			colComments[name] = comment
+		defer rows.Close()
+		for rows.Next() {
+			var col types.PostgresColumn
+			var notNull bool
+			if err := rows.Scan(&col.Name, &col.FullType, &col.DataType, &notNull,
+				&col.Default, &col.OrdinalPos, &col.Comment, &col.IsPrimaryKey); err != nil {
+				colErr = wrapPgErr(err)
+				return
+			}
+			col.Nullable = !notNull
+			columns = append(columns, col)
 		}
-	}
-
-	for colRows.Next() {
-		var col types.PostgresColumn
-		var notNull bool
-		if err := colRows.Scan(&col.Name, &col.FullType, &col.DataType, &notNull, &col.Default, &col.OrdinalPos); err != nil {
-			return nil, wrapPgErr(err)
+		if err := rows.Err(); err != nil {
+			colErr = wrapPgErr(err)
 		}
-		col.Nullable = !notNull
-		col.IsPrimaryKey = pkCols[col.Name]
-		col.Comment = colComments[col.Name]
-		detail.Columns = append(detail.Columns, col)
-	}
+	}()
 
-	// 基于已获取的列信息重建 DDL，避免重复查询 pg_attribute/pg_index
-	detail.DDL = buildPgTableDDL(schema, table, detail.Columns)
-
-	// 索引信息
-	idxRows, err := dbConn.QueryContext(ctx, `
+	go func() {
+		defer wg.Done()
+		rows, err := dbConn.QueryContext(ctx, `
 SELECT i.relname, ix.indisunique, ix.indisprimary,
        array_to_string(ARRAY(SELECT pg_get_indexdef(ix.indexrelid, k+1, true) FROM generate_subscripts(ix.indkey,1) AS k ORDER BY k), ', '),
        am.amname, pg_get_indexdef(ix.indexrelid)
@@ -638,44 +703,73 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_am am ON am.oid = i.relam
 WHERE n.nspname = $1 AND c.relname = $2
 ORDER BY i.relname`, schema, table)
-	if err != nil {
-		return nil, wrapPgErr(err)
-	}
-	defer idxRows.Close()
-
-	for idxRows.Next() {
-		var idx types.PostgresIndex
-		if err := idxRows.Scan(&idx.Name, &idx.IsUnique, &idx.IsPrimary, &idx.Columns, &idx.Type, &idx.Def); err != nil {
-			return nil, wrapPgErr(err)
+		if err != nil {
+			idxErr = wrapPgErr(err)
+			return
 		}
-		detail.Indexes = append(detail.Indexes, idx)
-	}
+		defer rows.Close()
+		for rows.Next() {
+			var idx types.PostgresIndex
+			if err := rows.Scan(&idx.Name, &idx.IsUnique, &idx.IsPrimary, &idx.Columns, &idx.Type, &idx.Def); err != nil {
+				idxErr = wrapPgErr(err)
+				return
+			}
+			indexes = append(indexes, idx)
+		}
+		if err := rows.Err(); err != nil {
+			idxErr = wrapPgErr(err)
+		}
+	}()
 
-	// 外键信息（使用 pg_catalog 避免 information_schema 域类型问题）
-	fkRows, err := dbConn.QueryContext(ctx, `
+	go func() {
+		defer wg.Done()
+		rows, err := dbConn.QueryContext(ctx, `
 SELECT con.conname,
        pg_get_constraintdef(con.oid)
 FROM pg_constraint con
 JOIN pg_class c ON c.oid = con.conrelid
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = $1 AND c.relname = $2 AND con.contype = 'f'`, schema, table)
-	if err != nil {
-		return nil, wrapPgErr(err)
-	}
-	defer fkRows.Close()
-
-	for fkRows.Next() {
-		var fk types.PostgresForeignKey
-		var conDef string
-		if err := fkRows.Scan(&fk.Name, &conDef); err != nil {
-			return nil, wrapPgErr(err)
+		if err != nil {
+			fkErr = wrapPgErr(err)
+			return
 		}
-		// 解析 pg_get_constraintdef 结果，例如：FOREIGN KEY (col1) REFERENCES schema.table(col2) ON UPDATE CASCADE ON DELETE SET NULL
-		fk.Columns = parseFkColumns(conDef)
-		fk.RefSchema, fk.RefTable, fk.RefColumns, fk.OnUpdate, fk.OnDelete = parseFkReference(conDef)
-		detail.ForeignKeys = append(detail.ForeignKeys, fk)
-	}
+		defer rows.Close()
+		for rows.Next() {
+			var fk types.PostgresForeignKey
+			var conDef string
+			if err := rows.Scan(&fk.Name, &conDef); err != nil {
+				fkErr = wrapPgErr(err)
+				return
+			}
+			fk.Columns = parseFkColumns(conDef)
+			fk.RefSchema, fk.RefTable, fk.RefColumns, fk.OnUpdate, fk.OnDelete = parseFkReference(conDef)
+			foreignKeys = append(foreignKeys, fk)
+		}
+		if err := rows.Err(); err != nil {
+			fkErr = wrapPgErr(err)
+		}
+	}()
 
+	wg.Wait()
+	if colErr != nil {
+		return nil, colErr
+	}
+	if idxErr != nil {
+		return nil, idxErr
+	}
+	if fkErr != nil {
+		return nil, fkErr
+	}
+	detail.Columns = columns
+	detail.Indexes = indexes
+	detail.ForeignKeys = foreignKeys
+
+	if detail.RelKind == "v" || detail.RelKind == "m" {
+		detail.DDL = viewDDL
+	} else {
+		detail.DDL = buildPgTableDDL(schema, table, detail.Columns)
+	}
 	return detail, nil
 }
 
@@ -788,6 +882,26 @@ func buildPgFullType(dataType, udtName string, charLen, numPrec int) string {
 	return dataType
 }
 
+// pgViewDDL 用 pg_get_viewdef 还原视图/物化视图定义，避免把视图错显示成 CREATE TABLE
+func pgViewDDL(ctx context.Context, dbConn *sql.DB, schema, table, relKind string) string {
+	var definition string
+	if err := dbConn.QueryRowContext(ctx,
+		`select pg_catalog.pg_get_viewdef(c.oid, true) from pg_catalog.pg_class c
+		join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+		where n.nspname = $1 and c.relname = $2`, schema, table).Scan(&definition); err != nil {
+		return ""
+	}
+	definition = strings.TrimSpace(definition)
+	if definition == "" {
+		return ""
+	}
+	kind := "VIEW"
+	if relKind == "m" {
+		kind = "MATERIALIZED VIEW"
+	}
+	return fmt.Sprintf("CREATE %s %s.%s AS\n%s", kind, pgQuoteIdent(schema), pgQuoteIdent(table), definition)
+}
+
 // buildPgTableDDL 基于已查询的列信息重建 CREATE TABLE 语句，避免重复查询目录表
 func buildPgTableDDL(schema, table string, cols []types.PostgresColumn) string {
 	var sb strings.Builder
@@ -842,6 +956,7 @@ func (c *controller) CreateTable(ctx context.Context, id int64, req *types.Postg
 	if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(req.SQL)), "CREATE") {
 		return apierrors.NewError(fmt.Errorf("only CREATE TABLE statements are allowed"), http.StatusBadRequest)
 	}
+	httputils.ApplySQLAudit(ctx, false, req.Database, req.SQL)
 	return c.execDDL(ctx, id, req.Database, req.SQL)
 }
 
@@ -856,6 +971,7 @@ func (c *controller) AlterTable(ctx context.Context, id int64, req *types.Postgr
 	if !strings.HasPrefix(upper, "ALTER") && !strings.HasPrefix(upper, "CREATE INDEX") && !strings.HasPrefix(upper, "DROP INDEX") {
 		return apierrors.NewError(fmt.Errorf("only ALTER TABLE / CREATE INDEX / DROP INDEX statements are allowed"), http.StatusBadRequest)
 	}
+	httputils.ApplySQLAudit(ctx, false, req.Database, req.SQL)
 	return c.execDDL(ctx, id, req.Database, req.SQL)
 }
 
@@ -1012,23 +1128,17 @@ func (c *controller) ListSlowQueries(ctx context.Context, id int64, opts types.P
 
 	result := &types.PostgresSlowQueryList{Items: make([]types.PostgresSlowQuery, 0)}
 
-	// 检查 pg_stat_statements 是否安装
+	// PG13+ 用 *_exec_time 列，PG12 及以下用 *_time。
 	var hasExt bool
-	_ = dbConn.QueryRowContext(ctx, "select exists(select 1 from pg_extension where extname='pg_stat_statements')").Scan(&hasExt)
+	var serverVersion string
+	_ = dbConn.QueryRowContext(ctx,
+		"select exists(select 1 from pg_extension where extname='pg_stat_statements'), current_setting('server_version_num')").
+		Scan(&hasExt, &serverVersion)
 	result.PgStatStatements = hasExt
 	if !hasExt {
 		return result, nil
 	}
-
-	// 检测 PG 版本，选择正确的列名
-	// PG13+ 使用 total_exec_time/mean_exec_time/min_exec_time/max_exec_time
-	// PG12 及以下使用 total_time/mean_time/min_time/max_time
-	var serverVersion string
-	_ = dbConn.QueryRowContext(ctx, "SHOW server_version_num").Scan(&serverVersion)
-	usePG13Cols := false
-	if v := parsePgVersionNum(serverVersion); v >= 130000 {
-		usePG13Cols = true
-	}
+	usePG13Cols := parsePgVersionNum(serverVersion) >= 130000
 
 	colSuffix := "_time"
 	if usePG13Cols {
@@ -1049,13 +1159,6 @@ func (c *controller) ListSlowQueries(ctx context.Context, id int64, opts types.P
 	from := ` FROM pg_stat_statements s
 LEFT JOIN pg_database d ON s.dbid = d.oid
 LEFT JOIN pg_user u ON s.userid = u.usesysid` + where
-	if err := dbConn.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&result.Total); err != nil {
-		return nil, wrapPgErr(err)
-	}
-	if result.Total == 0 {
-		return result, nil
-	}
-
 	query := fmt.Sprintf(`
 SELECT s.query, s.calls, s.%s, s.%s, s.%s, s.%s, s.rows,
        s.shared_blks_hit, s.shared_blks_read,
@@ -1065,30 +1168,63 @@ SELECT s.query, s.calls, s.%s, s.%s, s.%s, s.%s, s.rows,
 ORDER BY %s %s, s.dbid, s.userid, s.queryid LIMIT $%d OFFSET $%d`,
 		totalCol, meanCol, minCol, maxCol, totalCol, totalCol, from, sortExpr, dir, len(args)+1, len(args)+2)
 
-	rows, err := dbConn.QueryContext(ctx, query, append(args, pageSize, offset)...)
-	if err != nil {
-		return nil, wrapPgErr(err)
+	// 总数统计与当前页数据互不依赖，并行执行以缩短慢查询页加载耗时
+	var (
+		wg       sync.WaitGroup
+		countErr error
+		itemsErr error
+		items    []types.PostgresSlowQuery
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		countErr = dbConn.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&result.Total)
+	}()
+	go func() {
+		defer wg.Done()
+		pageArgs := append(append([]any{}, args...), pageSize, offset)
+		rows, err := dbConn.QueryContext(ctx, query, pageArgs...)
+		if err != nil {
+			itemsErr = wrapPgErr(err)
+			return
+		}
+		defer rows.Close()
+		list := make([]types.PostgresSlowQuery, 0)
+		for rows.Next() {
+			var item types.PostgresSlowQuery
+			var dbName, userName sql.NullString
+			if err := rows.Scan(&item.Query, &item.Calls, &item.TotalTimeMs, &item.MeanTimeMs,
+				&item.MinTimeMs, &item.MaxTimeMs, &item.Rows,
+				&item.SharedBlksHit, &item.SharedBlksRead, &dbName, &userName, &item.SharePercent); err != nil {
+				itemsErr = wrapPgErr(err)
+				return
+			}
+			if dbName.Valid {
+				item.DBName = dbName.String
+			}
+			if userName.Valid {
+				item.UserName = userName.String
+			}
+			list = append(list, item)
+		}
+		if err := rows.Err(); err != nil {
+			itemsErr = wrapPgErr(err)
+			return
+		}
+		items = list
+	}()
+	wg.Wait()
+	if countErr != nil {
+		return nil, wrapPgErr(countErr)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var item types.PostgresSlowQuery
-		var dbName, userName sql.NullString
-		if err := rows.Scan(&item.Query, &item.Calls, &item.TotalTimeMs, &item.MeanTimeMs,
-			&item.MinTimeMs, &item.MaxTimeMs, &item.Rows,
-			&item.SharedBlksHit, &item.SharedBlksRead, &dbName, &userName, &item.SharePercent); err != nil {
-			return nil, wrapPgErr(err)
-		}
-		if dbName.Valid {
-			item.DBName = dbName.String
-		}
-		if userName.Valid {
-			item.UserName = userName.String
-		}
-		result.Items = append(result.Items, item)
+	if itemsErr != nil {
+		return nil, itemsErr
 	}
-
-	return result, rows.Err()
+	if result.Total == 0 {
+		return result, nil
+	}
+	result.Items = items
+	return result, nil
 }
 
 const pgSlowQueryHitRatio = "100.0 * s.shared_blks_hit / NULLIF(s.shared_blks_hit + s.shared_blks_read, 0)"
@@ -1155,13 +1291,10 @@ func (c *controller) WriteBackup(ctx context.Context, id int64, req *types.Postg
 			return nil, err
 		}
 	}
-	const maxRows = 10000
 	limit := req.MaxRows
-	if limit <= 0 || limit > maxRows {
-		limit = maxRows
+	if limit <= 0 || limit > maxBackupRows {
+		limit = maxBackupRows
 	}
-	ctx, cancel := context.WithTimeout(ctx, sqlbackup.Timeout)
-	defer cancel()
 	db, _, err := c.connTo(ctx, id, req.Database)
 	if err != nil {
 		return nil, err
@@ -1173,8 +1306,8 @@ func (c *controller) WriteBackup(ctx context.Context, id int64, req *types.Postg
 		return nil, err
 	}
 
-	sizeLimited := false
 	var ddlDuration, rowDuration time.Duration
+	sizeLimited := false
 	defer func() {
 		klog.V(3).InfoS("PostgreSQL SQL backup stages", "ddl", ddlDuration, "dataAndWrite", rowDuration,
 			"tables", result.TableNum, "withData", req.WithData)
@@ -1190,15 +1323,17 @@ func (c *controller) WriteBackup(ctx context.Context, id int64, req *types.Postg
 			return nil, apierrors.NewError(fmt.Errorf("table %s.%s not found", table.Schema, table.Name), http.StatusNotFound)
 		}
 		ident := pgQuoteIdent(table.Schema) + "." + pgQuoteIdent(table.Name)
-		if ok, err := out.Statement("-- Table " + ident + "\n" + strings.TrimSuffix(detail.DDL, ";") + ";\n"); err != nil {
+		ok, err := out.Statement("-- Table " + ident + "\n" + strings.TrimSuffix(detail.DDL, ";") + ";\n")
+		if err != nil {
 			return nil, err
-		} else if !ok {
+		}
+		if !ok {
 			sizeLimited = true
 			break
 		}
 		result.TableNum++
 		if req.WithData {
-			started := time.Now()
+			started = time.Now()
 			rowLimited, full, err := writePgBackupRows(ctx, db, ident, detail.Columns, limit, out)
 			rowDuration += time.Since(started)
 			if err != nil {
@@ -1210,9 +1345,11 @@ func (c *controller) WriteBackup(ctx context.Context, id int64, req *types.Postg
 				break
 			}
 			if rowLimited {
-				if ok, err := out.Statement("-- Table data truncated: row limit reached.\n"); err != nil {
+				ok, err := out.Statement("-- Table data truncated: row limit reached.\n")
+				if err != nil {
 					return nil, err
-				} else if !ok {
+				}
+				if !ok {
 					sizeLimited = true
 					break
 				}
@@ -1234,7 +1371,13 @@ func writePgBackupRows(ctx context.Context, db *sql.DB, table string, columns []
 	if len(projection) == 0 {
 		projection = []string{"1"}
 	}
-	rows, err := db.QueryContext(ctx, "SELECT "+strings.Join(projection, ", ")+" FROM "+table+" LIMIT $1", maxRows+1)
+	query := "SELECT " + strings.Join(projection, ", ") + " FROM " + table
+	args := make([]any, 0, 1)
+	if maxRows > 0 {
+		query += " LIMIT $1"
+		args = append(args, maxRows+1)
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, false, wrapPgErr(err)
 	}
@@ -1247,12 +1390,13 @@ func writePgBackupRows(ctx context.Context, db *sql.DB, table string, columns []
 	}
 	tuple := make([]byte, 0, 256)
 	for n := int64(0); rows.Next(); n++ {
-		if n >= maxRows {
+		if maxRows > 0 && n >= maxRows {
 			rowLimited = true
 			break
 		}
 		if len(names) == 0 {
-			if ok, err := out.Statement("INSERT INTO " + table + " DEFAULT VALUES;\n"); !ok || err != nil {
+			ok, err := out.Statement("INSERT INTO " + table + " DEFAULT VALUES;\n")
+			if err != nil || !ok {
 				return false, !ok, err
 			}
 			continue
@@ -1277,5 +1421,8 @@ func writePgBackupRows(ctx context.Context, db *sql.DB, table string, columns []
 		return false, false, wrapPgErr(err)
 	}
 	ok, err := batch.Flush()
-	return rowLimited, !ok, err
+	if err != nil {
+		return false, false, err
+	}
+	return rowLimited, !ok, nil
 }

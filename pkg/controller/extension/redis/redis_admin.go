@@ -76,6 +76,9 @@ func (c *controller) ListConfig(ctx context.Context, datasourceId int64) ([]type
 	}
 	ctx, cancel := opContext(ctx)
 	defer cancel()
+	if cc, ok := asClusterClient(client); ok {
+		return listConfigCluster(ctx, cc)
+	}
 
 	raw, err := client.ConfigGet(ctx, "*").Result()
 	if err != nil {
@@ -113,6 +116,9 @@ func (c *controller) SetConfig(ctx context.Context, datasourceId int64, req *typ
 	}
 	ctx, cancel := opContext(ctx)
 	defer cancel()
+	if cc, ok := asClusterClient(client); ok {
+		return setConfigCluster(ctx, cc, name, req.Value)
+	}
 	if err = client.ConfigSet(ctx, name, req.Value).Err(); err != nil {
 		return wrapRedisAdminCmdErr(err, "修改配置")
 	}
@@ -126,6 +132,9 @@ func (c *controller) ListACLUsers(ctx context.Context, datasourceId int64) (*typ
 	}
 	ctx, cancel := opContext(ctx)
 	defer cancel()
+	if cc, ok := asClusterClient(client); ok {
+		return listACLUsersCluster(ctx, cc)
+	}
 
 	raw, err := client.Do(ctx, "ACL", "LIST").StringSlice()
 	if err != nil {
@@ -175,14 +184,6 @@ func (c *controller) CreateACLUser(ctx context.Context, datasourceId int64, req 
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
-	exists, err := aclUserExists(ctx, client, name)
-	if err != nil {
-		return err
-	}
-	if exists {
-		return apierrors.NewError(fmt.Errorf("acl user(%s) already exists", name), http.StatusConflict)
-	}
-
 	args := []interface{}{"ACL", "SETUSER", name, "reset"}
 	enabled := true
 	if req.Enabled != nil {
@@ -209,6 +210,18 @@ func (c *controller) CreateACLUser(ctx context.Context, datasourceId int64, req 
 	for _, command := range commands {
 		args = append(args, command)
 	}
+
+	if cc, ok := asClusterClient(client); ok {
+		return createACLUserCluster(ctx, cc, name, args)
+	}
+
+	exists, err := aclUserExists(ctx, client, name)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return apierrors.NewError(fmt.Errorf("acl user(%s) already exists", name), http.StatusConflict)
+	}
 	if err = client.Do(ctx, args...).Err(); err != nil {
 		return wrapRedisAdminCmdErr(err, "创建 ACL 用户")
 	}
@@ -232,6 +245,9 @@ func (c *controller) DeleteACLUser(ctx context.Context, datasourceId int64, user
 	}
 	ctx, cancel := opContext(ctx)
 	defer cancel()
+	if cc, ok := asClusterClient(client); ok {
+		return deleteACLUserCluster(ctx, cc, name)
+	}
 	n, err := client.Do(ctx, "ACL", "DELUSER", name).Int64()
 	if err != nil {
 		return wrapRedisAdminCmdErr(err, "删除 ACL 用户")
@@ -269,20 +285,24 @@ func (c *controller) GrantACLUser(ctx context.Context, datasourceId int64, req *
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
-	exists, err := aclUserExists(ctx, client, name)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return apierrors.NewError(fmt.Errorf("acl user(%s) not found", name), http.StatusNotFound)
-	}
-
 	args := []interface{}{"ACL", "SETUSER", name}
 	for _, command := range commands {
 		args = append(args, command)
 	}
 	if keyPattern != "" {
 		args = append(args, formatACLKeyPattern(keyPattern))
+	}
+
+	if cc, ok := asClusterClient(client); ok {
+		return grantACLUserCluster(ctx, cc, name, args)
+	}
+
+	exists, err := aclUserExists(ctx, client, name)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return apierrors.NewError(fmt.Errorf("acl user(%s) not found", name), http.StatusNotFound)
 	}
 	if err = client.Do(ctx, args...).Err(); err != nil {
 		return wrapRedisAdminCmdErr(err, "授权 ACL 用户")

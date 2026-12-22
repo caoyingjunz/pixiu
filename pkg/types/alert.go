@@ -26,26 +26,29 @@ type AlertRule struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`
 
-	Name             string               `json:"name"`
-	Description      string               `json:"description"`
-	RuleType         model.AlertRuleType  `json:"rule_type"`
-	Duration         int                  `json:"duration"`
-	EvalInterval     int                  `json:"eval_interval"`
-	NotifyRepeatStep int                  `json:"notify_repeat_step"` // 警报间隔时间（分钟），0 表示不重复
-	NotifyMaxNumber  int                  `json:"notify_max_number"`  // 最大通知次数，0 表示不限制
-	ScopeType        model.AlertScopeType `json:"scope_type"`
-	ScopeValue       string               `json:"scope_value"`
-	NotifyChannels   string               `json:"notify_channels"` // 关联 alert_channels 表 ID，逗号分隔，如 "1,2"
-	NotifyTemplate   string               `json:"notify_template"`
-	RuleConfig       string               `json:"rule_config"`         // JSON，多条告警条件
-	EnableDaysOfWeek string               `json:"enable_days_of_week"` // 空格分隔，如 "1 2 3 4 5"；空表示全天
-	EnableStime      string               `json:"enable_stime"`        // HH:mm，默认 00:00
-	EnableEtime      string               `json:"enable_etime"`        // HH:mm，默认 00:00（与开始相同时表示整天）
-	DatasourceId     int64                `json:"datasource_id"`
-	Enabled          bool                 `json:"enabled"`
-	CreatedBy        string               `json:"created_by"`
-	Extension        string               `json:"extension"`
-	Labels           string               `json:"labels"` // JSON object; merged into event/notification with priority notify>event>rule
+	Name                string               `json:"name"`
+	Description         string               `json:"description"`
+	RuleType            model.AlertRuleType  `json:"rule_type"`
+	Duration            int                  `json:"duration"`
+	EvalInterval        int                  `json:"eval_interval"`
+	NotifyRepeatStep    int                  `json:"notify_repeat_step"`    // 警报间隔时间（分钟），0 表示不重复
+	NotifyMaxNumber     int                  `json:"notify_max_number"`     // 最大通知次数，0 表示不限制
+	NotifyGroupWait     int                  `json:"notify_group_wait"`     // 聚合等待时间（秒），默认 30
+	NotifyGroupInterval int                  `json:"notify_group_interval"` // 同组聚合通知最小发送间隔（秒），默认 300
+	ScopeType           model.AlertScopeType `json:"scope_type"`
+	ScopeValue          string               `json:"scope_value"`
+	NotifyChannels      string               `json:"notify_channels"` // 关联 alert_channels 表 ID，逗号分隔，如 "1,2"
+	NotifyTemplate      string               `json:"notify_template"`
+	RuleConfig          string               `json:"rule_config"`         // JSON，多条告警条件
+	EnableDaysOfWeek    string               `json:"enable_days_of_week"` // 空格分隔，如 "1 2 3 4 5"；空表示全天
+	EnableStime         string               `json:"enable_stime"`        // HH:mm，默认 00:00
+	EnableEtime         string               `json:"enable_etime"`        // HH:mm，默认 00:00（与开始相同时表示整天）
+	DatasourceId        int64                `json:"datasource_id"`
+	Enabled             bool                 `json:"enabled"`
+	AiAnalysisEnabled   bool                 `json:"ai_analysis_enabled"`
+	CreatedBy           string               `json:"created_by"`
+	Extension           string               `json:"extension"`
+	Labels              string               `json:"labels"` // JSON object; merged into event/notification with priority notify>event>rule
 }
 
 type AlertEvent struct {
@@ -69,6 +72,7 @@ type AlertEvent struct {
 	NotifyCurNumber   int                    `json:"notify_cur_number"`
 	Labels            string                 `json:"labels"`
 	Annotations       string                 `json:"annotations"`
+	AnalysisResult    string                 `json:"analysis_result"`
 	Extension         string                 `json:"extension"`
 }
 
@@ -89,6 +93,11 @@ type AlertNotification struct {
 	Severity    model.AlertSeverity           `json:"severity"`
 	Labels      string                        `json:"labels"`
 	ChannelName string                        `json:"channel_name"`
+	GroupKey    string                        `json:"group_key"`
+	EventIds    string                        `json:"event_ids"`
+	EventCount  int                           `json:"event_count"`
+	ScheduledAt *time.Time                    `json:"scheduled_at"`
+	SentAt      *time.Time                    `json:"sent_at"`
 }
 
 type AlertChannel struct {
@@ -120,25 +129,28 @@ type AlertSilence struct {
 }
 
 type CreateAlertRuleRequest struct {
-	Name             string               `json:"name" binding:"required"`
-	Description      string               `json:"description"`
-	RuleType         model.AlertRuleType  `json:"rule_type" binding:"required"`
-	Duration         int                  `json:"duration"`
-	EvalInterval     int                  `json:"eval_interval"`
-	NotifyRepeatStep *int                 `json:"notify_repeat_step"` // nil → 默认 5；显式 0 → 不重复
-	NotifyMaxNumber  *int                 `json:"notify_max_number"`  // nil/0 → 不限制
-	ScopeType        model.AlertScopeType `json:"scope_type" binding:"required"`
-	ScopeValue       string               `json:"scope_value"`
-	NotifyChannels   string               `json:"notify_channels"` // 关联 alert_channels 表 ID，逗号分隔，如 "1,2"
-	NotifyTemplate   string               `json:"notify_template"`
-	RuleConfig       string               `json:"rule_config" binding:"required"`
-	EnableDaysOfWeek string               `json:"enable_days_of_week"`
-	EnableStime      string               `json:"enable_stime"`
-	EnableEtime      string               `json:"enable_etime"`
-	DatasourceId     int64                `json:"datasource_id"`
-	Enabled          *bool                `json:"enabled"`
-	Extension        string               `json:"extension"`
-	Labels           string               `json:"labels"`
+	Name                string               `json:"name" binding:"required"`
+	Description         string               `json:"description"`
+	RuleType            model.AlertRuleType  `json:"rule_type" binding:"required"`
+	Duration            int                  `json:"duration"`
+	EvalInterval        int                  `json:"eval_interval"`
+	NotifyRepeatStep    *int                 `json:"notify_repeat_step"`    // nil → 默认 5；显式 0 → 不重复
+	NotifyMaxNumber     *int                 `json:"notify_max_number"`     // nil/0 → 不限制
+	NotifyGroupWait     *int                 `json:"notify_group_wait"`     // nil/<=0 → 默认 30 秒
+	NotifyGroupInterval *int                 `json:"notify_group_interval"` // nil/<=0 → 默认 300 秒
+	ScopeType           model.AlertScopeType `json:"scope_type" binding:"required"`
+	ScopeValue          string               `json:"scope_value"`
+	NotifyChannels      string               `json:"notify_channels"` // 关联 alert_channels 表 ID，逗号分隔，如 "1,2"
+	NotifyTemplate      string               `json:"notify_template"`
+	RuleConfig          string               `json:"rule_config" binding:"required"`
+	EnableDaysOfWeek    string               `json:"enable_days_of_week"`
+	EnableStime         string               `json:"enable_stime"`
+	EnableEtime         string               `json:"enable_etime"`
+	DatasourceId        int64                `json:"datasource_id"`
+	Enabled             *bool                `json:"enabled"`
+	AiAnalysisEnabled   *bool                `json:"ai_analysis_enabled"`
+	Extension           string               `json:"extension"`
+	Labels              string               `json:"labels"`
 }
 
 type ExportAlertRulesRequest struct {
@@ -172,25 +184,28 @@ type ImportAlertRulesResult struct {
 type UpdateAlertRuleRequest struct {
 	PixiuMeta `json:",inline"`
 
-	Name             *string               `json:"name"`
-	Description      *string               `json:"description"`
-	RuleType         *model.AlertRuleType  `json:"rule_type"`
-	Duration         *int                  `json:"duration"`
-	EvalInterval     *int                  `json:"eval_interval"`
-	NotifyRepeatStep *int                  `json:"notify_repeat_step"`
-	NotifyMaxNumber  *int                  `json:"notify_max_number"`
-	ScopeType        *model.AlertScopeType `json:"scope_type"`
-	ScopeValue       *string               `json:"scope_value"`
-	NotifyChannels   *string               `json:"notify_channels"`
-	NotifyTemplate   *string               `json:"notify_template"`
-	RuleConfig       *string               `json:"rule_config"`
-	EnableDaysOfWeek *string               `json:"enable_days_of_week"`
-	EnableStime      *string               `json:"enable_stime"`
-	EnableEtime      *string               `json:"enable_etime"`
-	DatasourceId     *int64                `json:"datasource_id"`
-	Enabled          *bool                 `json:"enabled"`
-	Extension        *string               `json:"extension"`
-	Labels           *string               `json:"labels"`
+	Name                *string               `json:"name"`
+	Description         *string               `json:"description"`
+	RuleType            *model.AlertRuleType  `json:"rule_type"`
+	Duration            *int                  `json:"duration"`
+	EvalInterval        *int                  `json:"eval_interval"`
+	NotifyRepeatStep    *int                  `json:"notify_repeat_step"`
+	NotifyMaxNumber     *int                  `json:"notify_max_number"`
+	NotifyGroupWait     *int                  `json:"notify_group_wait"`
+	NotifyGroupInterval *int                  `json:"notify_group_interval"`
+	ScopeType           *model.AlertScopeType `json:"scope_type"`
+	ScopeValue          *string               `json:"scope_value"`
+	NotifyChannels      *string               `json:"notify_channels"`
+	NotifyTemplate      *string               `json:"notify_template"`
+	RuleConfig          *string               `json:"rule_config"`
+	EnableDaysOfWeek    *string               `json:"enable_days_of_week"`
+	EnableStime         *string               `json:"enable_stime"`
+	EnableEtime         *string               `json:"enable_etime"`
+	DatasourceId        *int64                `json:"datasource_id"`
+	Enabled             *bool                 `json:"enabled"`
+	AiAnalysisEnabled   *bool                 `json:"ai_analysis_enabled"`
+	Extension           *string               `json:"extension"`
+	Labels              *string               `json:"labels"`
 }
 
 type CreateAlertSilenceRequest struct {
@@ -217,9 +232,49 @@ type UpdateAlertSilenceRequest struct {
 	Extension        *string    `json:"extension"`
 }
 
+type AlertInhibition struct {
+	PixiuMeta `json:",inline"`
+	TimeMeta  `json:",inline"`
+
+	Name              string `json:"name"`
+	Description       string `json:"description"`
+	SourceMatchLabels string `json:"source_match_labels"`
+	TargetMatchLabels string `json:"target_match_labels"`
+	EqualLabels       string `json:"equal_labels"`
+	Enabled           bool   `json:"enabled"`
+	CreatedBy         string `json:"created_by"`
+	Extension         string `json:"extension"`
+}
+
+type CreateAlertInhibitionRequest struct {
+	Name              string `json:"name" binding:"required"`
+	Description       string `json:"description"`
+	SourceMatchLabels string `json:"source_match_labels"`
+	TargetMatchLabels string `json:"target_match_labels"`
+	EqualLabels       string `json:"equal_labels"`
+	Enabled           *bool  `json:"enabled"`
+	Extension         string `json:"extension"`
+}
+
+type UpdateAlertInhibitionRequest struct {
+	PixiuMeta `json:",inline"`
+
+	Name              *string `json:"name"`
+	Description       *string `json:"description"`
+	SourceMatchLabels *string `json:"source_match_labels"`
+	TargetMatchLabels *string `json:"target_match_labels"`
+	EqualLabels       *string `json:"equal_labels"`
+	Enabled           *bool   `json:"enabled"`
+	Extension         *string `json:"extension"`
+}
+
 type UpdateAlertEventStatusRequest struct {
 	ResourceVersion int64                  `json:"resource_version" binding:"required"`
 	Status          model.AlertEventStatus `json:"status" binding:"required"`
+}
+
+type AnalyzeAlertEventResponse struct {
+	AnalysisResult string `json:"analysis_result"`
 }
 
 type CreateAlertChannelRequest struct {

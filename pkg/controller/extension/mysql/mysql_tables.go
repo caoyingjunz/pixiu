@@ -20,6 +20,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"sync"
 
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
@@ -102,40 +103,66 @@ func listMySQLTablePage(ctx context.Context, db *sql.DB, database string, opts t
 		opts.PageSize = 10
 	}
 	filter, order, keyword := mysqlTablePageCriteria(opts)
-	const from = ` FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?`
+	const from = ` FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?` + mysqlBaseTableFilter
 	filterArgs := []any{keyword}
 	if opts.FilterField == "all" {
 		filterArgs = append(filterArgs, keyword, keyword)
 	}
 	result := &types.MySQLTablePage{Items: []types.MySQLTable{}, CountsOmitted: opts.OmitCounts}
-	if !opts.OmitCounts {
-		var err error
-		if filter == "" {
-			err = db.QueryRowContext(ctx, `SELECT COUNT(*)`+from, database).Scan(&result.TableCount)
-			result.Total = result.TableCount
-		} else {
-			err = db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN `+filter+` THEN 1 END)`+from,
-				append(filterArgs, database)...).Scan(&result.TableCount, &result.Total)
-		}
-		if err != nil {
-			return nil, wrapMySQLErr(err)
-		}
-	}
-
 	offset := (opts.Page - 1) * opts.PageSize
-	if !opts.OmitCounts && offset >= result.Total {
-		return result, nil
-	}
-	where := ` WHERE TABLE_SCHEMA = ?`
-	args := []any{database}
+
+	where := ` WHERE TABLE_SCHEMA = ?` + mysqlBaseTableFilter
+	itemsArgs := []any{database}
 	if filter != "" {
 		where += ` AND ` + filter
-		args = append(args, filterArgs...)
+		itemsArgs = append(itemsArgs, filterArgs...)
 	}
-	items, err := queryMySQLTables(ctx, db, mysqlTableSelect+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
-		append(args, opts.PageSize, offset)...)
-	if err != nil {
-		return nil, err
+
+	var (
+		wg       sync.WaitGroup
+		countErr error
+		itemsErr error
+		items    []types.MySQLTable
+	)
+	runItems := func() {
+		items, itemsErr = queryMySQLTables(ctx, db, mysqlTableSelect+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`,
+			append(itemsArgs, opts.PageSize, offset)...)
+	}
+
+	if opts.OmitCounts {
+		runItems()
+		if itemsErr != nil {
+			return nil, itemsErr
+		}
+		result.Items = items
+		return result, nil
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if filter == "" {
+			countErr = db.QueryRowContext(ctx, `SELECT COUNT(*)`+from, database).Scan(&result.TableCount)
+			result.Total = result.TableCount
+			return
+		}
+		countErr = db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN `+filter+` THEN 1 END)`+from,
+			append(append([]any{}, filterArgs...), database)...).Scan(&result.TableCount, &result.Total)
+	}()
+	go func() {
+		defer wg.Done()
+		runItems()
+	}()
+	wg.Wait()
+
+	if countErr != nil {
+		return nil, wrapMySQLErr(countErr)
+	}
+	if offset >= result.Total {
+		return result, nil
+	}
+	if itemsErr != nil {
+		return nil, itemsErr
 	}
 	result.Items = items
 	return result, nil

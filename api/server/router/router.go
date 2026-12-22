@@ -20,8 +20,8 @@ import (
 	"embed"
 	"net/http"
 
+	aiops "github.com/caoyingjunz/pixiu/api/server/router/aiops"
 	alertrouter "github.com/caoyingjunz/pixiu/api/server/router/alert"
-	assistant "github.com/caoyingjunz/pixiu/api/server/router/assistant"
 	backup "github.com/caoyingjunz/pixiu/api/server/router/backup"
 	datasource "github.com/caoyingjunz/pixiu/api/server/router/datasource"
 	"github.com/gin-gonic/gin"
@@ -29,6 +29,7 @@ import (
 	_ "github.com/caoyingjunz/pixiu/api/server/validator"
 
 	"github.com/caoyingjunz/pixiu/api/server/middleware"
+	"github.com/caoyingjunz/pixiu/api/server/router/access"
 	"github.com/caoyingjunz/pixiu/api/server/router/agent"
 	"github.com/caoyingjunz/pixiu/api/server/router/apiresource"
 	appsrouter "github.com/caoyingjunz/pixiu/api/server/router/apps"
@@ -68,6 +69,7 @@ func InstallRouters(o *options.Options) {
 		apiresource.NewRouter,
 		authrouter.NewRouter,
 		user.NewRouter,
+		access.NewRouter,
 		distribution.NewRouter,
 		plan.NewRouter,
 		node.NewRouter,
@@ -75,7 +77,7 @@ func InstallRouters(o *options.Options) {
 		agent.NewRouter,
 		datasource.NewRouter,
 		runner.NewRouter,
-		assistant.NewRouter,
+		aiops.NewRouter,
 		alertrouter.NewRouter,
 		emailrouter.NewRouter,
 		tunnel.NewRouter,

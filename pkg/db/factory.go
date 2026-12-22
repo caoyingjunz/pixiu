@@ -35,7 +35,7 @@ type ShareDaoFactory interface {
 	Permission() PermissionInterface
 	Datasource() DatasourceInterface
 	Runner() RunnerInterface
-	Assistant() AssistantInterface
+	Aiops() AiopsInterface
 	Alert() AlertInterface
 	Email() EmailInterface
 	RegistrationCode() RegistrationCodeInterface
@@ -44,6 +44,7 @@ type ShareDaoFactory interface {
 	Backup() BackupInterface
 	Upgrade() UpgradeInterface
 	CICD() CICDInterface
+	Access() AccessInterface
 
 	// Transaction 在单库事务中执行 fn，fn 内应使用传入的 factory 访问 DAO。
 	Transaction(ctx context.Context, fn func(ShareDaoFactory) error) error
@@ -65,7 +66,7 @@ func (f *shareDaoFactory) Agent() AgentInterface               { return newAgent
 func (f *shareDaoFactory) Permission() PermissionInterface     { return newPermission(f.db) }
 func (f *shareDaoFactory) Datasource() DatasourceInterface     { return newDatasource(f.db) }
 func (f *shareDaoFactory) Runner() RunnerInterface             { return newRunner(f.db) }
-func (f *shareDaoFactory) Assistant() AssistantInterface       { return newAssistant(f.db) }
+func (f *shareDaoFactory) Aiops() AiopsInterface               { return newAiops(f.db) }
 func (f *shareDaoFactory) Alert() AlertInterface               { return newAlert(f.db) }
 func (f *shareDaoFactory) Email() EmailInterface               { return newEmail(f.db) }
 func (f *shareDaoFactory) RegistrationCode() RegistrationCodeInterface {
@@ -76,6 +77,7 @@ func (f *shareDaoFactory) Chart() ChartInterface     { return newChart(f.db) }
 func (f *shareDaoFactory) Backup() BackupInterface   { return newBackup(f.db) }
 func (f *shareDaoFactory) Upgrade() UpgradeInterface { return newUpgrade(f.db) }
 func (f *shareDaoFactory) CICD() CICDInterface       { return newCICD(f.db) }
+func (f *shareDaoFactory) Access() AccessInterface   { return newAccess(f.db) }
 
 func (f *shareDaoFactory) Transaction(ctx context.Context, fn func(ShareDaoFactory) error) error {
 	return f.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

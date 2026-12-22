@@ -16,6 +16,15 @@ limitations under the License.
 
 package types
 
+// RedisPingNode 集群模式下单个主节点的连通性探测结果
+type RedisPingNode struct {
+	Address   string `json:"address"`
+	Connected bool   `json:"connected"`
+	LatencyMs int64  `json:"latency_ms"`
+	Version   string `json:"version,omitempty"`
+	Message   string `json:"message,omitempty"`
+}
+
 // RedisPing Redis 连接探测结果
 type RedisPing struct {
 	Connected bool   `json:"connected"`
@@ -24,6 +33,8 @@ type RedisPing struct {
 	Address   string `json:"address,omitempty"` // 连接地址（脱敏，不含密码）
 	Version   string `json:"version,omitempty"` // 探测成功时顺带返回版本
 	DB        int    `json:"db,omitempty"`
+	// Nodes 集群模式下各主节点的探测明细；单机/哨兵模式为空
+	Nodes []RedisPingNode `json:"nodes,omitempty"`
 }
 
 // RedisKeyspaceDB INFO keyspace 段中单个 DB 的 key 分布
@@ -77,6 +88,29 @@ type RedisInfo struct {
 
 	// Keyspace 各 DB 分布
 	KeyspaceDBs []RedisKeyspaceDB `json:"keyspace_dbs"`
+	// Nodes 集群模式下各主节点的指标明细；非集群模式为空
+	Nodes []RedisNodeInfo `json:"nodes,omitempty"`
+}
+
+// RedisNodeInfo 集群模式下单个主节点的概览指标
+type RedisNodeInfo struct {
+	Address             string  `json:"address"`
+	Role                string  `json:"role,omitempty"`
+	Version             string  `json:"version,omitempty"`
+	RedisMode           string  `json:"redis_mode,omitempty"`
+	UptimeInSeconds     int64   `json:"uptime_in_seconds"`
+	TotalKeys           int64   `json:"total_keys"`
+	UsedMemory          int64   `json:"used_memory"`
+	UsedMemoryHuman     string  `json:"used_memory_human,omitempty"`
+	MaxMemory           int64   `json:"max_memory"`
+	MaxMemoryHuman      string  `json:"max_memory_human,omitempty"`
+	MaxMemoryPolicy     string  `json:"max_memory_policy,omitempty"`
+	ConnectedClients    int64   `json:"connected_clients"`
+	ConnectedSlaves     int64   `json:"connected_slaves"`
+	MemFragmentation    float64 `json:"mem_fragmentation_ratio,omitempty"`
+	AofEnabled          int64   `json:"aof_enabled"`
+	RdbLastBgsaveStatus string  `json:"rdb_last_bgsave_status,omitempty"`
+	Error               string  `json:"error,omitempty"`
 }
 
 // RedisKeyItem SCAN 扫描出的 key 概览（列表仅返回元数据，不含 value）
@@ -86,9 +120,9 @@ type RedisKeyItem struct {
 	TTL  int64  `json:"ttl"`  // 秒；-1 永不过期，-2 key 已不存在
 }
 
-// RedisScanResult SCAN 分页结果（cursor 透传，后端无状态）
+// RedisScanResult SCAN 分页结果（cursor 为不透明游标，后端无状态；"0" 表示扫描结束）
 type RedisScanResult struct {
-	Cursor uint64         `json:"cursor"` // 下一次 SCAN 起始游标；0 表示遍历结束
+	Cursor string         `json:"cursor"` // 下一次 SCAN 起始游标；"0" 表示遍历结束
 	Keys   []RedisKeyItem `json:"keys"`
 }
 
@@ -140,6 +174,9 @@ type RedisUpdateKeyValueRequest struct {
 type RedisConfigItem struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// Inconsistent 集群模式下各主节点取值不一致时为 true，此时 NodeValues 为各节点实际值
+	Inconsistent bool              `json:"inconsistent,omitempty"`
+	NodeValues   map[string]string `json:"node_values,omitempty"`
 }
 
 // RedisSetConfigRequest 修改运行期配置（CONFIG SET）
@@ -157,6 +194,10 @@ type RedisACLUser struct {
 	Keys     []string `json:"keys"`
 	Channels []string `json:"channels"`
 	Flags    []string `json:"flags"`
+	// Nodes 集群模式下存在该用户的节点列表
+	Nodes []string `json:"nodes,omitempty"`
+	// Inconsistent 集群模式下各节点上该用户属性不一致时为 true
+	Inconsistent bool `json:"inconsistent,omitempty"`
 }
 
 // RedisACLListResult ACL 用户列表；Supported=false 表示实例不支持或无权执行 ACL
@@ -192,6 +233,7 @@ type RedisSlowLogItem struct {
 	Args       []string `json:"args"`
 	ClientAddr string   `json:"client_addr"`
 	ClientName string   `json:"client_name"`
+	Node       string   `json:"node,omitempty"` // 集群模式下所属节点地址
 }
 
 // RedisClientItem CLIENT LIST 中的一个连接
@@ -206,4 +248,5 @@ type RedisClientItem struct {
 	Cmd    string `json:"cmd"`
 	User   string `json:"user"`
 	TotMem int64  `json:"tot_mem"`
+	Node   string `json:"node,omitempty"` // 集群模式下所属节点地址
 }

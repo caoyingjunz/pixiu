@@ -394,6 +394,8 @@ type LogSourceConfig struct {
 	URL      string `json:"url,omitempty"`
 	UserName string `json:"user_name,omitempty"`
 	Password string `json:"password,omitempty"`
+	// TLSSkipVerify 跳过上游 TLS 证书校验（自签或内网 CA 场景由用户显式开启）
+	TLSSkipVerify bool `json:"tls_skip_verify,omitempty"`
 }
 
 type AlertSourceConfig struct {
@@ -401,6 +403,8 @@ type AlertSourceConfig struct {
 
 	UserName string `json:"user_name,omitempty"`
 	Password string `json:"password,omitempty"`
+	// TLSSkipVerify 跳过上游 TLS 证书校验（自签或内网 CA 场景由用户显式开启）
+	TLSSkipVerify bool `json:"tls_skip_verify,omitempty"`
 }
 
 // Redis 部署模式
@@ -416,9 +420,12 @@ type RedisSourceConfig struct {
 	Address          string   `json:"address,omitempty"`           // standalone 连接地址 host:port
 	Addresses        []string `json:"addresses,omitempty"`         // sentinel/cluster 节点地址列表
 	MasterName       string   `json:"master_name,omitempty"`       // sentinel master 名称
+	Username         string   `json:"username,omitempty"`          // ACL 用户名（Redis 6+，缺省为 default）
 	Password         string   `json:"password,omitempty"`          // 数据节点密码
 	SentinelPassword string   `json:"sentinel_password,omitempty"` // 哨兵节点密码（仅 sentinel）
 	DB               int      `json:"db,omitempty"`                // DB 编号（cluster 固定 0）
+	TLS              bool     `json:"tls,omitempty"`               // 是否启用 TLS 加密（公有云「传输中加密」必须开启）
+	TLSSkipVerify    bool     `json:"tls_skip_verify,omitempty"`   // 跳过服务端证书校验（自签/内网 CA 场景）
 }
 
 // NormalizeMode 归一化部署模式，未知/空值按 standalone 处理
@@ -435,12 +442,19 @@ func (r *RedisSourceConfig) NormalizeMode() string {
 
 // DisplayAddress 用于日志/探测结果展示的连接摘要
 func (r *RedisSourceConfig) DisplayAddress() string {
+	suffix := ""
+	if r.TLS {
+		suffix = "+tls"
+	}
 	switch r.NormalizeMode() {
 	case RedisModeSentinel:
-		return fmt.Sprintf("sentinel://%s@%s", r.MasterName, strings.Join(r.Addresses, ","))
+		return fmt.Sprintf("sentinel%s://%s@%s", suffix, r.MasterName, strings.Join(r.Addresses, ","))
 	case RedisModeCluster:
-		return "cluster://" + strings.Join(r.Addresses, ",")
+		return fmt.Sprintf("cluster%s://%s", suffix, strings.Join(r.Addresses, ","))
 	default:
+		if r.TLS {
+			return "rediss://" + r.Address
+		}
 		return r.Address
 	}
 }
@@ -573,88 +587,6 @@ type Email struct {
 	IsDefault   bool   `json:"is_default"`
 	Description string `json:"description"`
 	CreatedBy   int64  `json:"created_by"`
-}
-
-type AIProvider struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	Name        string `json:"name"`
-	BaseURL     string `json:"base_url"`
-	Protocol    string `json:"protocol"`
-	Description string `json:"description"`
-	MaxTokens   int    `json:"max_tokens"`
-	Builtin     bool   `json:"builtin"`
-}
-
-type AIAccount struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	Name       string      `json:"name"`
-	APIKey     string      `json:"api_key"`
-	Model      string      `json:"model"`
-	ProviderId int64       `json:"provider_id"`
-	UserId     int64       `json:"user_id"`
-	Provider   *AIProvider `json:"provider,omitempty"`
-}
-
-type Conversation struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	ProviderId         int64  `json:"provider_id"`
-	Provider           string `json:"provider"`
-	Model              string `json:"model"`
-	Title              string `json:"title"`
-	PreviousResponseId string `json:"previous_response_id"`
-	History            string `json:"history"`
-}
-
-type Message struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	RequestId       string `json:"request_id"`
-	ProviderId      int64  `json:"provider_id"`
-	ConversationId  int64  `json:"conversation_id"`
-	Provider        string `json:"provider"`
-	Model           string `json:"model"`
-	ResponseId      string `json:"response_id"`
-	InputText       string `json:"input_text"`
-	OutputText      string `json:"output_text"`
-	Success         bool   `json:"success"`
-	ErrorMessage    string `json:"error_message"`
-	Duration        int64  `json:"duration"`
-	InputTokens     int64  `json:"input_tokens"`
-	OutputTokens    int64  `json:"output_tokens"`
-	TotalTokens     int64  `json:"total_tokens"`
-	CachedTokens    int64  `json:"cached_tokens"`
-	ReasoningTokens int64  `json:"reasoning_tokens"`
-}
-
-type AIRespondResponse struct {
-	ConversationId int64       `json:"conversation_id"`
-	ResponseId     string      `json:"response_id"`
-	Text           string      `json:"text"`
-	Model          string      `json:"model"`
-	Raw            interface{} `json:"raw,omitempty"`
-}
-
-type AIStreamEvent struct {
-	Type           string      `json:"type"`
-	Stage          string      `json:"stage,omitempty"`
-	Message        string      `json:"message,omitempty"`
-	Delta          string      `json:"delta,omitempty"`
-	Text           string      `json:"text,omitempty"`
-	Model          string      `json:"model,omitempty"`
-	ToolName       string      `json:"tool_name,omitempty"`
-	ToolCallId     string      `json:"tool_call_id,omitempty"`
-	ToolArgs       string      `json:"tool_args,omitempty"`
-	ToolOutput     string      `json:"tool_output,omitempty"`
-	ConversationId int64       `json:"conversation_id,omitempty"`
-	ResponseId     string      `json:"response_id,omitempty"`
-	Raw            interface{} `json:"raw,omitempty"`
 }
 
 // KubernetesMeta 记录 kubernetes 集群的数据
@@ -809,6 +741,15 @@ type Audit struct {
 	Cluster           string                     `json:"cluster"`            // K8s 集群名
 	ResourceName      string                     `json:"resource_name"`      // 资源名称
 	ResourceNamespace string                     `json:"resource_namespace"` // 资源命名空间
+	RequestId         string                     `json:"request_id"`
+	OperatorId        int64                      `json:"operator_id"`
+	OperatorName      string                     `json:"operator_name"`
+	ResourceId        int64                      `json:"resource_id"`
+	Operation         string                     `json:"operation"`
+	ResourceKind      string                     `json:"resource_kind"`
+	Detail            string                     `json:"detail"`
+	ResourceAlias     string                     `json:"resource_alias"`
+	ClusterAlias      string                     `json:"cluster_alias"`
 }
 
 type AuthType string
@@ -820,8 +761,8 @@ const (
 )
 
 const (
-	// PodFileMaxBytes 单次 pod 文件传输（上传/下载）负载大小上限。
-	PodFileMaxBytes int64 = 100 * 1024 * 1024 // 100MiB
+	// PodFileMaxBytes 单次 Pod 文件上传、下载的负载大小上限。
+	PodFileMaxBytes int64 = 1025 * 1024 * 1024 // 1025MiB
 )
 
 const (
@@ -870,6 +811,104 @@ func (a PlanNodeAuth) SSHUser() string {
 		return "root"
 	}
 	return user
+}
+
+// ApplyPatch 以 patch 合并认证信息，返回合并后的新对象，不修改接收者。
+//   - patch.Type 为空时沿用原类型；切换认证类型必须携带新凭据（password / key.Data）；
+//   - 同类型时非空 user/password/data 才覆盖，缺省字段保留原值；
+//   - port 仅在 patch.Port > 0 时覆盖。
+func (a PlanNodeAuth) ApplyPatch(patch PlanNodeAuth) (PlanNodeAuth, error) {
+	targetType := a.Type
+	if patch.Type != "" {
+		targetType = patch.Type
+	}
+	if targetType == "" {
+		return a, nil
+	}
+
+	port := a.Port
+	if patch.Port > 0 {
+		port = patch.Port
+	}
+
+	if targetType != a.Type {
+		switch targetType {
+		case PasswordAuth:
+			if patch.Password == nil || strings.TrimSpace(patch.Password.Password) == "" {
+				return a, fmt.Errorf("switching auth type requires a new password")
+			}
+			user := patch.Password.User
+			if strings.TrimSpace(user) == "" {
+				user = a.SSHUser()
+			}
+			return PlanNodeAuth{
+				Type:     PasswordAuth,
+				Port:     port,
+				Password: &PasswordSpec{User: user, Password: patch.Password.Password},
+			}, nil
+		case KeyAuth:
+			if patch.Key == nil || strings.TrimSpace(patch.Key.Data) == "" {
+				return a, fmt.Errorf("switching auth type requires a new private key")
+			}
+			user := patch.Key.User
+			if strings.TrimSpace(user) == "" {
+				user = a.SSHUser()
+			}
+			return PlanNodeAuth{
+				Type: KeyAuth,
+				Port: port,
+				Key:  &KeySpec{User: user, Data: patch.Key.Data},
+			}, nil
+		default:
+			return a, fmt.Errorf("unsupported auth type %q", targetType)
+		}
+	}
+
+	// 同类型合并：先复制出新的 spec，避免修改接收者共享的指针。
+	out := PlanNodeAuth{Type: a.Type, Port: port}
+	switch a.Type {
+	case PasswordAuth:
+		spec := &PasswordSpec{}
+		if a.Password != nil {
+			*spec = *a.Password
+		}
+		if patch.Password != nil {
+			if strings.TrimSpace(patch.Password.User) != "" {
+				spec.User = patch.Password.User
+			}
+			if strings.TrimSpace(patch.Password.Password) != "" {
+				spec.Password = patch.Password.Password
+			}
+		}
+		out.Password = spec
+	case KeyAuth:
+		spec := &KeySpec{}
+		if a.Key != nil {
+			*spec = *a.Key
+		}
+		if patch.Key != nil {
+			if strings.TrimSpace(patch.Key.User) != "" {
+				spec.User = patch.Key.User
+			}
+			if strings.TrimSpace(patch.Key.Data) != "" {
+				spec.Data = patch.Key.Data
+			}
+		}
+		out.Key = spec
+	}
+	return out, nil
+}
+
+// Masked 返回脱敏副本：保留 type/port/user，清除密码明文与私钥内容。
+func (a PlanNodeAuth) Masked() PlanNodeAuth {
+	out := PlanNodeAuth{Type: a.Type, Port: a.Port}
+	switch a.Type {
+	case PasswordAuth:
+		out.Password = &PasswordSpec{User: a.SSHUser()}
+	case KeyAuth:
+		out.Key = &KeySpec{User: a.SSHUser()}
+	}
+	return out
 }
 
 type PlanTask struct {
@@ -998,6 +1037,18 @@ type CustomMeta struct {
 	Severity    model.AlertSeverity      `form:"severity" json:"severity"`
 	ChannelType model.AlertNotifyChannel `form:"channel_type" json:"channel_type"`
 
+	// aiops agent
+	ApprovalStatus string `form:"approval_status" json:"approval_status"`
+	RunStatus      string `form:"run_status" json:"run_status"`
+	RunId          int64  `form:"run_id" json:"run_id"`
+	Scenario       string `form:"scenario" json:"scenario"`
+
+	// aiops inspection task
+	TaskId int64 `form:"task_id" json:"task_id"`
+
+	// aiops knowledge base
+	Category string `form:"category" json:"category"`
+
 	// user
 	UserPhone string `form:"userPhone" json:"userPhone"`
 	UserEmail string `form:"userEmail" json:"userEmail"`
@@ -1019,6 +1070,8 @@ type CustomMeta struct {
 	ObjectType string `form:"object_type" json:"object_type"`
 	StartTime  string `form:"start_time" json:"start_time"`
 	EndTime    string `form:"end_time" json:"end_time"`
+	Module     string `form:"module" json:"module"`
+	Operation  string `form:"operation" json:"operation"`
 
 	// agent
 	AgentStatus *model.AgentStatus `form:"agent_status" json:"agent_status"`
@@ -1292,4 +1345,37 @@ type AgentJobResultRequest struct {
 	Success bool   `json:"success"`
 	Message string `json:"message"`
 	Result  string `json:"result"` // 如 kubeconfig base64
+}
+
+// AccessResponse 创建 API 密钥响应（明文 SecretKey 仅在创建时返回一次）。
+type AccessResponse struct {
+	AccessKey string `json:"access_key"`
+	SecretKey string `json:"secret_key"`
+}
+
+// AccessSecretResponse 查看 API 密钥 SecretKey 响应（明文）。
+type AccessSecretResponse struct {
+	SecretKey string `json:"secret_key"`
+}
+
+// AccessBatchFailure 批量删除 API 密钥的失败明细（key 为 access_key）。
+type AccessBatchFailure struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+}
+
+// AccessBatchDeleteResult 批量删除 API 密钥结果；三个切片保证非 nil。
+type AccessBatchDeleteResult struct {
+	Succeeded []string             `json:"succeeded"`
+	Failed    []AccessBatchFailure `json:"failed"`
+	Skipped   []string             `json:"skipped"`
+}
+
+// NewAccessBatchDeleteResult 构造批量删除结果，初始化非 nil 切片。
+func NewAccessBatchDeleteResult() *AccessBatchDeleteResult {
+	return &AccessBatchDeleteResult{
+		Succeeded: []string{},
+		Failed:    []AccessBatchFailure{},
+		Skipped:   []string{},
+	}
 }

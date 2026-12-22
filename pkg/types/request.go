@@ -178,40 +178,6 @@ type (
 		Encryption string `json:"encryption"`
 	}
 
-	CreateProviderRequest struct {
-		Name        string `json:"name" binding:"required"`
-		BaseURL     string `json:"base_url" binding:"required,url"`
-		Protocol    string `json:"protocol" binding:"required"`
-		Description string `json:"description" binding:"omitempty"`
-		MaxTokens   int    `json:"max_tokens" binding:"omitempty"`
-	}
-
-	UpdateProviderRequest struct {
-		PixiuMeta `json:",inline"`
-
-		Name        string `json:"name" binding:"required"`
-		BaseURL     string `json:"base_url" binding:"required,url"`
-		Protocol    string `json:"protocol" binding:"required"`
-		Description string `json:"description" binding:"omitempty"`
-		MaxTokens   int    `json:"max_tokens" binding:"omitempty"`
-	}
-
-	CreateAIAccountRequest struct {
-		Name       string `json:"name" binding:"required"`
-		APIKey     string `json:"api_key" binding:"required"`
-		Model      string `json:"model" binding:"required"`
-		ProviderId int64  `json:"provider_id" binding:"required"`
-	}
-
-	UpdateAIAccountRequest struct {
-		PixiuMeta `json:",inline"`
-
-		Name       string `json:"name" binding:"required"`
-		APIKey     string `json:"api_key" binding:"omitempty"`
-		Model      string `json:"model" binding:"required"`
-		ProviderId int64  `json:"provider_id" binding:"required"`
-	}
-
 	CreateTenantRequest struct {
 		Name        string  `json:"name" binding:"required"`         // required
 		Description *string `json:"description" binding:"omitempty"` // optional
@@ -332,6 +298,28 @@ type (
 		ResourceVersion *int64  `json:"resource_version" binding:"required"`
 	}
 
+	// CreateAccessRequest 创建 API 密钥请求。
+	// user_id 缺省（或为 0）表示当前登录用户；非本人时仅 Root/Admin 允许。
+	CreateAccessRequest struct {
+		UserId     int64      `json:"user_id"`
+		ExpireTime *time.Time `json:"expire_time"`
+	}
+
+	// ViewAccessSecretRequest 查看 API 密钥明文 SecretKey 请求（需当前登录用户密码）。
+	ViewAccessSecretRequest struct {
+		Password string `json:"password" binding:"required"`
+	}
+
+	// UpdateAccessRequest 启用/禁用 API 密钥请求。
+	UpdateAccessRequest struct {
+		Disabled *bool `json:"disabled" binding:"required"`
+	}
+
+	// BatchDeleteAccessRequest 批量删除 API 密钥请求（仅 Root/Admin）。
+	BatchDeleteAccessRequest struct {
+		AccessKeys []string `json:"access_keys" binding:"required,min=1,max=100,dive,required"`
+	}
+
 	// PageRequest 分页配置
 	PageRequest struct {
 		Page  int `form:"page" json:"page"`   // 页数，表示第几页
@@ -341,12 +329,6 @@ type (
 	QueryOption struct {
 		LabelSelector string `form:"labelSelector" json:"labelSelector"` // 标签搜索
 		NameSelector  string `form:"nameSelector" json:"nameSelector"`   // 名称搜索
-	}
-
-	AIRespondRequest struct {
-		ConversationId int64  `json:"conversation_id"`
-		AccountId      int64  `json:"account_id" binding:"required"`
-		Input          string `json:"input" binding:"required"`
 	}
 
 	// WebSSHRequest 主机 ssh 跳转请求

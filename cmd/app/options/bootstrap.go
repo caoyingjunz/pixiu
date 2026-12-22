@@ -124,9 +124,9 @@ var defaultDistributionCatalog = []struct {
 	},
 }
 
-var defaultAIProviderCatalog = []pixiuModel.AIProvider{
+var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 	{
-		Name:        "openai",
+		Name:        "OpenAI",
 		BaseURL:     "https://api.openai.com",
 		Protocol:    "openai_responses",
 		Description: "OpenAI official API",
@@ -134,7 +134,7 @@ var defaultAIProviderCatalog = []pixiuModel.AIProvider{
 		Builtin:     true,
 	},
 	{
-		Name:        "deepseek",
+		Name:        "DeepSeek",
 		BaseURL:     "https://api.deepseek.com",
 		Protocol:    "openai_chat",
 		Description: "DeepSeek official API",
@@ -142,7 +142,7 @@ var defaultAIProviderCatalog = []pixiuModel.AIProvider{
 		Builtin:     true,
 	},
 	{
-		Name:        "siliconflow",
+		Name:        "SiliconFlow",
 		BaseURL:     "https://api.siliconflow.cn/v1",
 		Protocol:    "openai_chat",
 		Description: "SiliconFlow official API",
@@ -150,7 +150,7 @@ var defaultAIProviderCatalog = []pixiuModel.AIProvider{
 		Builtin:     true,
 	},
 	{
-		Name:        "zhipu",
+		Name:        "Zhipu",
 		BaseURL:     "https://open.bigmodel.cn/api/paas/v4",
 		Protocol:    "openai_chat",
 		Description: "Zhipu GLM official API",
@@ -193,7 +193,7 @@ func (o *Options) BootstrapPreRouter() error {
 	if err := o.bootstrapRootUser(ctx); err != nil {
 		return err
 	}
-	if err := o.bootstrapAIProviders(ctx); err != nil {
+	if err := o.bootstrapAiopsProviders(ctx); err != nil {
 		return err
 	}
 	// 初始化操作系统
@@ -275,6 +275,8 @@ var defaultRoleAPIs = []roleAPIEndpoint{
 	{method: "GET", path: "/pixiu/alerts/notifications"},
 	{method: "GET", path: "/pixiu/alerts/silences"},
 	{method: "GET", path: "/pixiu/alerts/silences/:silenceId"},
+	{method: "GET", path: "/pixiu/alerts/inhibitions"},
+	{method: "GET", path: "/pixiu/alerts/inhibitions/:inhibitionId"},
 	{method: "GET", path: "/pixiu/kubeproxy/clusters/:cluster/namespaces/:namespace/pods/:pod/log"},
 	{method: "GET", path: "/pixiu/kubeproxy/clusters/:cluster/namespaces/:namespace/name/:name/kind/:kind/events"},
 	{method: "GET", path: "/pixiu/kubeproxy/clusters/:cluster/namespaces/:namespace/pods/:pod/files"},
@@ -287,6 +289,7 @@ var defaultRoleMenus = []string{
 	"monitor.logs",
 	"monitor.alert",
 	"monitor.datasource",
+	"system.api-key",
 	"system.user-center",
 }
 
@@ -338,10 +341,10 @@ func (o *Options) BootstrapPostRouter(ctx context.Context) error {
 	return nil
 }
 
-func (o *Options) bootstrapAIProviders(ctx context.Context) error {
-	for i := range defaultAIProviderCatalog {
-		provider := defaultAIProviderCatalog[i]
-		if err := o.Factory.Assistant().Provider().EnsureBuiltin(ctx, &provider); err != nil {
+func (o *Options) bootstrapAiopsProviders(ctx context.Context) error {
+	for i := range defaultAiopsProviderCatalog {
+		provider := defaultAiopsProviderCatalog[i]
+		if err := o.Factory.Aiops().Provider().EnsureBuiltin(ctx, &provider); err != nil {
 			return fmt.Errorf("failed to initialize ai provider %s: %v", provider.Name, err)
 		}
 	}

@@ -36,15 +36,25 @@ func NewTrigger(factory db.ShareDaoFactory, notifyManager *notify.Manager) *Trig
 	return &Trigger{factory: factory, notify: notifyManager}
 }
 
-func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample MetricSample, trigger EvaluableTrigger) error {
-	resourceType := sample.ResourceType
+// resolveResource 推导事件主键使用的资源类型/名称（空值兜底口径与 Fire 保持一致）。
+func resolveResource(sample MetricSample, trigger EvaluableTrigger) (resourceType, resourceName string) {
+	resourceType = sample.ResourceType
 	if resourceType == "" {
 		resourceType = "metric"
 	}
-	resourceName := sample.ResourceName
+	resourceName = sample.ResourceName
 	if resourceName == "" {
 		resourceName = formatTriggerKey(trigger)
 	}
+	return resourceType, resourceName
+}
+
+func alertResourceKey(resourceType, resourceName string) string {
+	return resourceType + "\x00" + resourceName
+}
+
+func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample MetricSample, trigger EvaluableTrigger) error {
+	resourceType, resourceName := resolveResource(sample, trigger)
 
 	active, err := t.factory.Alert().Event().GetActive(ctx, rule.Id, resourceType, resourceName)
 	if err != nil {
@@ -59,7 +69,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 				klog.V(1).Infof("alert rule(%d:%s) resource(%s/%s): waiting for duration %ds to be satisfied",
 					rule.Id, rule.Name, resourceType, resourceName, trigger.Duration)
 				if active.TriggerValue != sample.Value {
-					_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, map[string]interface{}{"trigger_value": sample.Value})
+					_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, map[string]interface{}{"trigger_value": sample.Value})
 				}
 				return nil
 			}
@@ -94,6 +104,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 		if err != nil {
 			return err
 		}
+		notifyEventAnalyzers(event)
 		if t.durationSatisfied(event, trigger.Duration) {
 			klog.Infof("alert rule(%d:%s) resource(%s/%s): duration already satisfied, sending first notification for event(%d)",
 				rule.Id, rule.Name, resourceType, resourceName, event.Id)
@@ -127,6 +138,7 @@ func (t *Trigger) Fire(ctx context.Context, rule *model.AlertRule, sample Metric
 	}
 	klog.Infof("alert rule(%d:%s) resource(%s/%s): fired immediately, event(%d) created",
 		rule.Id, rule.Name, resourceType, resourceName, event.Id)
+	notifyEventAnalyzers(event)
 	return t.notify.EnqueueForEvent(ctx, rule, event, false)
 }
 
@@ -138,7 +150,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	repeatStep := NormalizeNotifyRepeatStep(rule.NotifyRepeatStep)
 	if repeatStep == 0 {
 		if active.TriggerValue != sample.Value {
-			_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, updates)
+			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
 	}
@@ -149,7 +161,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	}
 	if now.Before(lastSent.Add(time.Duration(repeatStep) * time.Minute)) {
 		if active.TriggerValue != sample.Value {
-			_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, updates)
+			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
 	}
@@ -157,7 +169,7 @@ func (t *Trigger) fireRepeat(ctx context.Context, rule *model.AlertRule, active 
 	maxNumber := NormalizeNotifyMaxNumber(rule.NotifyMaxNumber)
 	if maxNumber > 0 && active.NotifyCurNumber >= maxNumber {
 		if active.TriggerValue != sample.Value {
-			_ = t.factory.Alert().Event().UpdateSilent(ctx, active.Id, updates)
+			_ = t.factory.Alert().Event().UpdateWithoutVersion(ctx, active.Id, updates)
 		}
 		return nil
 	}
@@ -199,42 +211,37 @@ func (t *Trigger) sendFirstNotification(ctx context.Context, rule *model.AlertRu
 }
 
 func (t *Trigger) Recover(ctx context.Context, rule *model.AlertRule, sample MetricSample, trigger EvaluableTrigger) error {
-	return nil
-	//resourceType := sample.ResourceType
-	//if resourceType == "" {
-	//	resourceType = "metric"
-	//}
-	//resourceName := sample.ResourceName
-	//if resourceName == "" {
-	//	resourceName = formatTriggerKey(trigger)
-	//}
-	//
-	//active, err := t.factory.Alert().Event().GetActive(ctx, rule.Id, resourceType, resourceName)
-	//if err != nil {
-	//	klog.Errorf("failed to get active event for rule(%d:%s) resource(%s/%s): %v", rule.Id, rule.Name, resourceType, resourceName, err)
-	//	return err
-	//}
-	//if active == nil {
-	//	return nil
-	//}
-	//
-	//now := time.Now()
-	//if active.NotifyCurNumber == 0 {
-	//	klog.V(1).Infof("alert rule(%d:%s) resource(%s/%s): recovered before duration satisfied, event(%d) closed silently",
-	//		rule.Id, rule.Name, resourceType, resourceName, active.Id)
-	//	return t.markRecovered(ctx, rule, active, sample.Value, now, false)
-	//}
-	//
-	//if !t.recoveryDurationSatisfied(active, trigger.Duration) {
-	//	klog.V(0).Infof("alert rule(%d:%s) resource(%s/%s): condition cleared, waiting for recovery duration %ds (last sent: %s)",
-	//		rule.Id, rule.Name, resourceType, resourceName, trigger.Duration,
-	//		active.LastSentAt.Format("2006-01-02 15:04:05"))
-	//	return nil
-	//}
-	//
-	//klog.Infof("alert rule(%d:%s) resource(%s/%s): recovery duration satisfied, sending recovery notification for event(%d)",
-	//	rule.Id, rule.Name, resourceType, resourceName, active.Id)
-	//return t.markRecovered(ctx, rule, active, sample.Value, now, true)
+	resourceType, resourceName := resolveResource(sample, trigger)
+
+	active, err := t.factory.Alert().Event().GetActive(ctx, rule.Id, resourceType, resourceName)
+	if err != nil {
+		klog.Errorf("failed to get active event for rule(%d:%s) resource(%s/%s): %v", rule.Id, rule.Name, resourceType, resourceName, err)
+		return err
+	}
+	if active == nil {
+		return nil
+	}
+
+	now := time.Now()
+	if active.NotifyCurNumber == 0 {
+		klog.V(1).Infof("alert rule(%d:%s) resource(%s/%s): recovered before duration satisfied, event(%d) closed silently",
+			rule.Id, rule.Name, resourceType, resourceName, active.Id)
+		return t.markRecovered(ctx, rule, active, sample.Value, now, false)
+	}
+
+	if !t.recoveryDurationSatisfied(active, trigger.Duration) {
+		lastSent := "-"
+		if active.LastSentAt != nil {
+			lastSent = active.LastSentAt.Format("2006-01-02 15:04:05")
+		}
+		klog.V(0).Infof("alert rule(%d:%s) resource(%s/%s): condition cleared, waiting for recovery duration %ds (last sent: %s)",
+			rule.Id, rule.Name, resourceType, resourceName, trigger.Duration, lastSent)
+		return nil
+	}
+
+	klog.Infof("alert rule(%d:%s) resource(%s/%s): recovery duration satisfied, sending recovery notification for event(%d)",
+		rule.Id, rule.Name, resourceType, resourceName, active.Id)
+	return t.markRecovered(ctx, rule, active, sample.Value, now, true)
 }
 
 func (t *Trigger) markRecovered(ctx context.Context, rule *model.AlertRule, active *model.AlertEvent, recoverValue string, now time.Time, notifyRecovery bool) error {

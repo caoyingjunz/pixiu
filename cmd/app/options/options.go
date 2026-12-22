@@ -19,7 +19,9 @@ package options
 import (
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,9 +29,13 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
+	auditlog "github.com/caoyingjunz/pixiu/pkg/audit"
 	"github.com/caoyingjunz/pixiu/pkg/controller"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/scenario"
+	"github.com/caoyingjunz/pixiu/pkg/controller/alert/engine"
 	pixiudb "github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/jobmanager"
 	"github.com/caoyingjunz/pixiu/pkg/tunnel"
@@ -84,11 +90,22 @@ type Options struct {
 	// UpgradeChecker 自动升级的版本检测器；仅 upgrader.enabled=true 时创建。
 	// 版本检测由 JobManager 周期调度，升级执行由独立 pixiu-upgrade 进程完成。
 	UpgradeChecker *upgrader.Upgrade
+
+	// AuditRecorder 审计异步写入队列，进程退出前需要 drain。
+	AuditRecorder *auditlog.Recorder
 }
 
 func NewOptions() (*Options, error) {
+	engine := gin.New()
+	engine.Use(gin.Logger(), gin.CustomRecovery(func(c *gin.Context, _ any) {
+		// 流式响应已提交时交由 net/http 中断传输，避免把残缺文件标记为成功。
+		if c.Writer.Written() {
+			panic(http.ErrAbortHandler)
+		}
+		c.AbortWithStatus(http.StatusInternalServerError)
+	}))
 	return &Options{
-		HttpEngine: gin.Default(), // 初始化默认 api 路由
+		HttpEngine: engine,
 		ConfigFile: defaultConfigFile,
 	}, nil
 }
@@ -128,6 +145,9 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	if o.ComponentConfig.Worker.WorkDir == "" {
 		o.ComponentConfig.Worker.WorkDir = defaultWorkDir
 	}
+	if o.ComponentConfig.SQLImport.DataDir == "" {
+		o.ComponentConfig.SQLImport.DataDir = filepath.Join(o.ComponentConfig.Worker.WorkDir, "sql-imports")
+	}
 	if o.ComponentConfig.Worker.DeployTimeout <= 0 {
 		o.ComponentConfig.Worker.DeployTimeout = defaultDeployTimeout
 	}
@@ -158,9 +178,19 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	if len(o.ComponentConfig.Default.AdminPassword) == 0 {
 		o.ComponentConfig.Default.AdminPassword = defaultAdminPassword
 	}
+	if o.ComponentConfig.AKSK.ClockSkewSeconds <= 0 {
+		o.ComponentConfig.AKSK.ClockSkewSeconds = 300
+	}
 
 	if err := o.ComponentConfig.Valid(); err != nil {
 		return err
+	}
+	if err := o.ComponentConfig.SQLImport.Validate(); err != nil {
+		return err
+	}
+
+	if len(o.ComponentConfig.Default.EncryptKey) == 0 {
+		klog.Warningf("未配置 encrypt_key，API 密钥 SecretKey 将使用基于 jwt_key 派生的回退密钥加密；生产环境建议显式配置强随机 encrypt_key")
 	}
 
 	// 登记宿主容器运行时配置（懒加载：启动不连接 CRI socket，
@@ -185,6 +215,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	}
 
 	o.AlertEvaluator = jobmanager.NewAlertEvaluator(o.Factory)
+	engine.RegisterEventAnalyzer(o.Controller.Aiops().AlertAnalyzer())
 
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {
 		upgradeCfg, err := upgrader.FromUpgradeOptions(o.ComponentConfig.Upgrade, o.ComponentConfig.Runtime)
@@ -195,6 +226,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 	}
 
 	accessOpts := o.ComponentConfig.Log.AccessOptions()
+	o.AuditRecorder = auditlog.NewRecorder(o.Factory)
 	jobs := []jobmanager.Job{
 		jobmanager.NewAuditsCleaner(o.ComponentConfig.Audit, o.Factory),
 		jobmanager.NewAlertHistoryCleaner(o.ComponentConfig.AlertHistory, o.Factory),
@@ -203,7 +235,9 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 		jobmanager.NewAgentSyncer(o.Factory),
 		jobmanager.NewTunnelSyncer(o.Factory),
 		jobmanager.NewCronHpaEvaluator(o.Controller.Extension().Autoscaling()),
+		jobmanager.NewEtcdBackupEvaluator(o.Controller.EtcdBackup()),
 		o.AlertEvaluator,
+		jobmanager.NewInspectionTaskJob(o.Factory, scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).RunTask),
 	}
 	if o.ComponentConfig.Upgrade.IsVersionDiscoveryEnabled() {
 		jobs = append(jobs, jobmanager.NewUpgradeChecker(o.UpgradeChecker, o.UpgradeChecker.Interval()))

@@ -26,6 +26,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
+	"github.com/caoyingjunz/pixiu/api/server/router/cluster"
 	"github.com/caoyingjunz/pixiu/api/server/router/proxy"
 	"github.com/caoyingjunz/pixiu/cmd/app/options"
 	tokenutil "github.com/caoyingjunz/pixiu/pkg/util/token"
@@ -64,6 +65,11 @@ func Authentication(o *options.Options) gin.HandlerFunc {
 			return
 		}
 
+		// AK/SK 签名认证：携带 AK 头时走独立分支，不回退 JWT。
+		if handleAccessKeyAuth(c, o) {
+			return
+		}
+
 		roleId, err := parseRoleAndValidClaim(c, o, keyBytes)
 		if err != nil {
 			httputils.AbortFailedWithCode(c, http.StatusUnauthorized, err)
@@ -98,6 +104,10 @@ func authenticateKubeGateway(c *gin.Context, o *options.Options) error {
 func parseRoleAndValidClaim(c *gin.Context, o *options.Options, keyBytes []byte) (*int64, error) {
 	isWs := strings.EqualFold(c.GetHeader("Upgrade"), "websocket")
 	token, err := tokenutil.ExtractToken(c, isWs)
+	if err != nil && !isWs && c.GetHeader("Authorization") == "" &&
+		c.Request.Method == http.MethodGet && c.FullPath() == cluster.PodFileDownloadPath {
+		token, err = c.Cookie(cluster.PodFileDownloadCookie)
+	}
 	if err != nil {
 		return nil, err
 	}

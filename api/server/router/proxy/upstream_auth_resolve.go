@@ -26,13 +26,33 @@ import (
 
 	"github.com/caoyingjunz/pixiu/pkg/controller/datasource"
 	datasourceauth "github.com/caoyingjunz/pixiu/pkg/datasource/auth"
+	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
 const upstreamDatasourceIDHeader = "X-Pixiu-Datasource-Id"
 
+// datasourceTLSSkipVerify 读取已保存数据源是否跳过上游证书校验（日志/中间件共用 log，告警用 alert）。
+func datasourceTLSSkipVerify(datasource *types.Datasource) bool {
+	if datasource == nil {
+		return false
+	}
+	switch datasource.Type {
+	case model.DatasourceTypeLog, model.DatasourceTypeMiddleware:
+		return datasource.Config.Log != nil && datasource.Config.Log.TLSSkipVerify
+	case model.DatasourceTypeAlert:
+		return datasource.Config.Alert != nil && datasource.Config.Alert.TLSSkipVerify
+	default:
+		return false
+	}
+}
+
 // resolveProxyDatasource consumes the datasource ID before forwarding upstream.
-func (p *proxyRouter) resolveProxyDatasource(c *gin.Context) (*types.Datasource, error) {
+// proxyCluster 为集群代理路径的被代理集群名（如 /pixiu/proxy/{cluster}/...）：
+// 该路径已由 AuthorizeClusterAccessByName 完成集群级鉴权，数据源仅用于注入上游凭证，
+// 按集群归属校验（WithProxyCluster）而非数据源级 owner 校验；
+// 外部代理路径传空串，维持原有的数据源级资源校验。
+func (p *proxyRouter) resolveProxyDatasource(c *gin.Context, proxyCluster string) (*types.Datasource, error) {
 	dsIDStr := strings.TrimSpace(c.Request.Header.Get(upstreamDatasourceIDHeader))
 	if dsIDStr == "" {
 		return nil, nil
@@ -43,7 +63,11 @@ func (p *proxyRouter) resolveProxyDatasource(c *gin.Context) (*types.Datasource,
 	if err != nil || datasourceID <= 0 {
 		return nil, fmt.Errorf("invalid datasource id")
 	}
-	datasource, err := p.c.Datasource().Get(c, datasourceID, datasource.WithCredentials())
+	opts := []datasource.GetOption{datasource.WithCredentials()}
+	if proxyCluster != "" {
+		opts = append(opts, datasource.WithProxyCluster(proxyCluster))
+	}
+	datasource, err := p.c.Datasource().Get(c, datasourceID, opts...)
 	if err != nil {
 		return nil, err
 	}

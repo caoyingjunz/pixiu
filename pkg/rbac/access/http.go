@@ -39,8 +39,18 @@ const (
 	pathUserPermissions = "/pixiu/users/permissions"
 	pathAuthLogout      = "/pixiu/auth/logout"
 	pathAuthRefresh     = "/pixiu/auth/refresh"
-	pathProxy           = "/pixiu/proxy/:clusterName/*act"
-	pathExternal        = "/pixiu/external/*act"
+	pathAuditsRecent    = "/pixiu/audits/recent"
+	// PathAudits 审计列表路由模板，供权限判定复用（导出以避免路径在多处硬编码）
+	PathAudits       = "/pixiu/audits"
+	pathAuditsExport = "/pixiu/audits/export"
+	pathProxy        = "/pixiu/proxy/:clusterName/*act"
+	pathExternal     = "/pixiu/external/*act"
+
+	// API 密钥管理入口（归属校验与 Root/Admin 校验在 controller 完成）
+	pathAccess            = "/pixiu/api-keys"
+	pathAccessSecret      = "/pixiu/api-keys/:accessKey/secret"
+	pathAccessDetail      = "/pixiu/api-keys/:accessKey"
+	pathAccessBatchDelete = "/pixiu/api-keys/batch/delete"
 )
 
 // Classify 根据角色与请求路由模板分类决策（不含 DB 查询）。
@@ -61,6 +71,18 @@ func Classify(roleId int64, method, fullPath string) Decision {
 	if method == http.MethodPost && fullPath == pathAuthRefresh {
 		return Allow
 	}
+	if method == http.MethodGet && fullPath == pathAuditsRecent {
+		return Allow
+	}
+	// API 密钥管理：所有登录用户可进入管理页，普通用户仅本人、批量删除仅 Root/Admin，
+	// 具体归属与管理员校验由 controller 完成（无需 role_apis 授权即可使用）
+	if fullPath == pathAccess ||
+		(method == http.MethodPost && fullPath == pathAccessSecret) ||
+		(method == http.MethodPost && fullPath == pathAccessBatchDelete) ||
+		(method == http.MethodPut && fullPath == pathAccessDetail) ||
+		(method == http.MethodDelete && fullPath == pathAccessDetail) {
+		return Allow
+	}
 	if fullPath == pathProxy || fullPath == pathExternal {
 		return Proxy
 	}
@@ -69,5 +91,12 @@ func Classify(roleId int64, method, fullPath string) Decision {
 
 // AllowedBySet 在 Check 决策下，用 buttons 集合判断是否放行。
 func AllowedBySet(set map[string]bool, method, fullPath string) bool {
-	return rbacapi.Match(set, method, fullPath)
+	if rbacapi.Match(set, method, fullPath) {
+		return true
+	}
+	// 能查看审计列表即可导出当前筛选结果
+	if method == http.MethodGet && fullPath == pathAuditsExport {
+		return rbacapi.Match(set, http.MethodGet, PathAudits)
+	}
+	return false
 }

@@ -27,10 +27,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/gin-gonic/gin"
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
@@ -38,26 +38,29 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/extension/sqlbackup"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/sqlaudit"
 )
 
 const (
-	maxSQLBytes          = 65536            // 控制台单条 SQL 长度上限
-	defaultQueryLimit    = 500              // SELECT 结果缺省行数上限
-	maxQueryLimit        = 10000            // SELECT 结果最大行数上限
-	maxCellValueRunes    = 4096             // 结果单元格最大显示长度（rune）
-	maxBackupRows        = 1000000          // 备份单表最大行数
-	defaultBackupRows    = 10000            // 备份单表缺省行数
-	maxSessionListSize   = 1000             // PROCESSLIST 最大返回条数
-	maxBatchStatements   = 50               // 批量执行单次最大语句条数
-	maxImportStatements  = 200000           // SQL 导入单次最大语句条数
-	maxImportResultItems = 500              // SQL 导入响应明细保留上限（保留末尾条目）
-	mysqlImportTimeout   = 15 * time.Minute // SQL 导入执行超时上限
-	maxExportRows        = 100000           // 单表 CSV 导出最大行数
+	maxSQLBytes        = 65536  // 控制台单条 SQL 长度上限
+	defaultQueryLimit  = 500    // SELECT 结果缺省行数上限
+	maxQueryLimit      = 10000  // SELECT 结果最大行数上限
+	maxCellValueRunes  = 4096   // 结果单元格最大显示长度（rune）
+	maxSessionListSize = 1000   // PROCESSLIST 最大返回条数
+	maxBatchStatements = 50     // 批量执行单次最大语句条数
+	maxExportRows      = 100000 // 单表 CSV 导出最大行数
+	maxBackupRows      = 1000000
+	defaultBackupRows  = 10000
 )
 
 // readOnlyKeywords 只读语句关键字：控制台普通用户仅可执行这类语句
 var readOnlyKeywords = map[string]struct{}{
 	"SELECT": {}, "SHOW": {}, "DESC": {}, "DESCRIBE": {}, "EXPLAIN": {}, "WITH": {},
+}
+
+// forwardKeywords 首关键字命中后仍需检查是否包裹写语句（WITH…DELETE、EXPLAIN ANALYZE DELETE 等）
+var forwardKeywords = map[string]struct{}{
+	"WITH": {}, "EXPLAIN": {},
 }
 
 // allowedPrivileges GRANT 权限白名单（大写归一后匹配）
@@ -122,8 +125,15 @@ func firstKeyword(sqlText string) string {
 
 // isReadOnlyStatement 判定是否只读语句
 func isReadOnlyStatement(sqlText string) bool {
-	_, ok := readOnlyKeywords[firstKeyword(sqlText)]
-	return ok
+	keyword := firstKeyword(sqlText)
+	if _, ok := readOnlyKeywords[keyword]; !ok {
+		return false
+	}
+	// WITH/EXPLAIN 可包裹写语句，需确认语句体内不含写操作关键字
+	if _, ok := forwardKeywords[keyword]; ok {
+		return !sqlaudit.ContainsWriteKeyword(sqlText)
+	}
+	return true
 }
 
 // hasMultipleStatements 检测是否包含多条语句（忽略引号与注释内的分号），控制台禁止多语句
@@ -307,13 +317,14 @@ func (c *controller) ExecuteSQL(ctx context.Context, datasourceId int64, req *ty
 			return nil, err
 		}
 	}
+	httputils.ApplySQLAudit(ctx, readOnly, req.Database, req.SQL)
 
 	dbConn, _, err := c.connFor(ctx, datasourceId)
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := queryContext(ctx)
+	ctx, cancel := consoleQueryContext(ctx, req.TimeoutSeconds)
 	defer cancel()
 
 	conn, err := dbConn.Conn(ctx)
@@ -335,35 +346,22 @@ func (c *controller) ExecuteSQL(ctx context.Context, datasourceId int64, req *ty
 // ExecuteBatchSQL 批量执行：服务端拆分语句并在同一连接上逐条执行（保持会话状态，
 // 如 USE/临时表/变量），遇错即停；失败项携带语句序号与起始行号，供前端定位
 func (c *controller) ExecuteBatchSQL(ctx context.Context, datasourceId int64, req *types.MySQLExecuteBatchRequest) (*types.MySQLExecuteBatchResult, error) {
-	return c.executeStatementsBatch(ctx, datasourceId, req, maxSQLBytes, maxBatchStatements, mysqlQueryTimeout, false)
-}
-
-// ImportSQL 在同一连接上逐条执行，遇错即停。
-func (c *controller) ImportSQL(ctx context.Context, datasourceId int64, req *types.MySQLExecuteBatchRequest) (*types.MySQLExecuteBatchResult, error) {
-	return c.executeStatementsBatch(ctx, datasourceId, req, types.MySQLImportMaxBytes, maxImportStatements, mysqlImportTimeout, true)
-}
-
-func (c *controller) executeStatementsBatch(ctx context.Context, datasourceId int64, req *types.MySQLExecuteBatchRequest, maxBytes, maxStmts int, timeout time.Duration, importing bool) (*types.MySQLExecuteBatchResult, error) {
+	timeout := mysqlQueryTimeoutDefault
+	if req != nil {
+		timeout = consoleQueryTimeout(req.TimeoutSeconds)
+	}
 	if req == nil || strings.TrimSpace(req.SQL) == "" {
 		return nil, apierrors.NewError(fmt.Errorf("sql is required"), http.StatusBadRequest)
 	}
-	if len(req.SQL) > maxBytes {
-		code := http.StatusBadRequest
-		if importing {
-			code = http.StatusRequestEntityTooLarge
-		}
-		return nil, apierrors.NewError(fmt.Errorf("sql length exceeds limit %d bytes", maxBytes), code)
+	if len(req.SQL) > maxSQLBytes {
+		return nil, apierrors.NewError(fmt.Errorf("sql length exceeds limit %d bytes", maxSQLBytes), http.StatusBadRequest)
 	}
-	sqlText := req.SQL
-	if importing {
-		sqlText = strings.TrimPrefix(sqlText, "\ufeff")
-	}
-	statements := splitStatements(sqlText, maxStmts)
+	statements := splitStatements(req.SQL, maxBatchStatements)
 	if len(statements) == 0 {
 		return nil, apierrors.NewError(fmt.Errorf("no executable statement found"), http.StatusBadRequest)
 	}
-	if len(statements) > maxStmts {
-		return nil, apierrors.NewError(fmt.Errorf("too many statements: limit %d", maxStmts), http.StatusBadRequest)
+	if len(statements) > maxBatchStatements {
+		return nil, apierrors.NewError(fmt.Errorf("too many statements: limit %d", maxBatchStatements), http.StatusBadRequest)
 	}
 	if req.Database != "" {
 		if err := checkIdentifier("database", req.Database); err != nil {
@@ -372,21 +370,25 @@ func (c *controller) executeStatementsBatch(ctx context.Context, datasourceId in
 	}
 
 	// 写/DDL/管理语句门禁：任一条非只读即要求管理员，与单条执行一致
+	mutating := make([]string, 0, len(statements))
 	for _, st := range statements {
 		if !isReadOnlyStatement(st.Text) {
-			if err := requireMySQLAdmin(ctx); err != nil {
-				return nil, err
-			}
-			break
+			mutating = append(mutating, st.Text)
 		}
 	}
+	if len(mutating) > 0 {
+		if err := requireMySQLAdmin(ctx); err != nil {
+			return nil, err
+		}
+	}
+	httputils.ApplySQLAudit(ctx, len(mutating) == 0, req.Database, mutating...)
 
 	dbConn, _, err := c.connFor(ctx, datasourceId)
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := mysqlTimeoutContext(ctx, timeout)
 	defer cancel()
 
 	conn, err := dbConn.Conn(ctx)
@@ -402,51 +404,26 @@ func (c *controller) executeStatementsBatch(ctx context.Context, datasourceId in
 		}
 	}
 
-	limit := req.Limit
-	if importing {
-		limit = 1
-	}
-	itemCap := len(statements)
-	if importing && itemCap > maxImportResultItems*2 {
-		itemCap = maxImportResultItems * 2
-	}
 	batch := &types.MySQLExecuteBatchResult{
-		Items: make([]types.MySQLExecuteBatchItem, 0, itemCap),
+		Items: make([]types.MySQLExecuteBatchItem, 0, len(statements)),
 		Total: len(statements),
 	}
 	executed := 0
 	for i, st := range statements {
 		executed = i + 1
 		item := types.MySQLExecuteBatchItem{Index: i + 1, StartLine: st.StartLine}
-		result, err := runStatementOnConn(ctx, conn, st.Text, limit, isReadOnlyStatement(st.Text))
+		result, err := runStatementOnConn(ctx, conn, st.Text, req.Limit, isReadOnlyStatement(st.Text))
 		if err != nil {
 			item.Error = err.Error()
 			batch.Items = append(batch.Items, item)
 			batch.StoppedAt = item.Index
 			break
 		}
-		if importing && result != nil {
-			result.Columns = nil
-			result.Rows = nil
-			result.Truncated = false
-		}
 		item.Ok = true
 		item.Result = result
 		batch.Items = append(batch.Items, item)
-		// 大规模导入时仅滚动保留最近 maxImportResultItems 条，避免响应 JSON 体积失控
-		if importing && len(batch.Items) >= maxImportResultItems*2 {
-			copy(batch.Items, batch.Items[len(batch.Items)-maxImportResultItems:])
-			batch.Items = batch.Items[:maxImportResultItems]
-		}
 	}
 	batch.Executed = executed
-	if importing && len(batch.Items) > maxImportResultItems {
-		copy(batch.Items, batch.Items[len(batch.Items)-maxImportResultItems:])
-		batch.Items = batch.Items[:maxImportResultItems]
-	}
-	if importing && executed > len(batch.Items) {
-		batch.ItemsOmitted = executed - len(batch.Items)
-	}
 	return batch, nil
 }
 
@@ -493,13 +470,15 @@ func fillQueryResult(rows *sql.Rows, limit int64, result *types.MySQLQueryResult
 	}
 	result.Columns = columns
 
+	ptrs := make([]interface{}, len(columns))
 	fetched := int64(0)
+	result.Rows = make([][]interface{}, 0, limit)
 	for rows.Next() {
-		if fetched >= limit+1 {
+		if fetched >= limit {
+			result.Truncated = true
 			break
 		}
 		values := make([]interface{}, len(columns))
-		ptrs := make([]interface{}, len(columns))
 		for i := range values {
 			ptrs[i] = &values[i]
 		}
@@ -507,19 +486,14 @@ func fillQueryResult(rows *sql.Rows, limit int64, result *types.MySQLQueryResult
 			return err
 		}
 		fetched++
-		if fetched > limit { // 多取的一行仅用于判断截断
-			break
-		}
-		row := make([]interface{}, len(columns))
 		for i, v := range values {
-			row[i] = convertCellValue(v)
+			values[i] = convertCellValue(v)
 		}
-		result.Rows = append(result.Rows, row)
+		result.Rows = append(result.Rows, values)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	result.Truncated = fetched > limit
 	return nil
 }
 
@@ -546,8 +520,19 @@ func convertCellValue(v interface{}) interface{} {
 }
 
 func truncateRunes(s string) string {
-	if runes := []rune(s); len(runes) > maxCellValueRunes {
-		return string(runes[:maxCellValueRunes]) + "...[truncated]"
+	if len(s) <= maxCellValueRunes {
+		return s
+	}
+	count := 0
+	for offset := range s {
+		if count == maxCellValueRunes {
+			prefix := s[:offset]
+			if !utf8.ValidString(prefix) {
+				prefix = string([]rune(prefix))
+			}
+			return prefix + "...[truncated]"
+		}
+		count++
 	}
 	return s
 }
@@ -856,40 +841,68 @@ func (c *controller) ListSlowQueries(ctx context.Context, datasourceId int64, op
 	}
 
 	where, order, args := slowQueryCriteria(opts)
-	if err := dbConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM mysql.slow_log"+where, args...).Scan(&result.Total); err != nil {
-		return nil, wrapMySQLErr(err)
+
+	// 总数统计与当前页数据互不依赖，并行执行以缩短慢查询页加载耗时
+	var (
+		wg       sync.WaitGroup
+		countErr error
+		itemsErr error
+		items    []types.MySQLSlowQuery
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		countErr = dbConn.QueryRowContext(ctx, "SELECT COUNT(*) FROM mysql.slow_log"+where, args...).Scan(&result.Total)
+	}()
+	go func() {
+		defer wg.Done()
+		pageArgs := append(append([]any{}, args...), pageSize, offset)
+		rows, err := dbConn.QueryContext(ctx,
+			"SELECT start_time, query_time, lock_time, rows_sent, rows_examined, user_host, db, sql_text "+
+				"FROM mysql.slow_log"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", pageArgs...)
+		if err != nil {
+			itemsErr = wrapMySQLErr(err)
+			return
+		}
+		defer rows.Close()
+		list := make([]types.MySQLSlowQuery, 0)
+		for rows.Next() {
+			var item types.MySQLSlowQuery
+			var startTime time.Time
+			var queryTime, lockTime, userHost []byte
+			var sqlText []byte
+			var dbName sql.NullString
+			if err := rows.Scan(&startTime, &queryTime, &lockTime,
+				&item.RowsSent, &item.RowsExamined, &userHost, &dbName, &sqlText); err != nil {
+				itemsErr = wrapMySQLErr(err)
+				return
+			}
+			item.StartTime = startTime.Format("2006-01-02 15:04:05")
+			item.QueryTime = string(queryTime)
+			item.LockTime = string(lockTime)
+			item.User, item.Host = parseUserHost(string(userHost))
+			item.DB = dbName.String
+			item.SQLText = truncateRunes(string(sqlText))
+			list = append(list, item)
+		}
+		if err := rows.Err(); err != nil {
+			itemsErr = wrapRowsErr(err)
+			return
+		}
+		items = list
+	}()
+	wg.Wait()
+	if countErr != nil {
+		return nil, wrapMySQLErr(countErr)
+	}
+	if itemsErr != nil {
+		return nil, itemsErr
 	}
 	if result.Total == 0 {
 		return result, nil
 	}
-
-	rows, err := dbConn.QueryContext(ctx,
-		"SELECT start_time, query_time, lock_time, rows_sent, rows_examined, user_host, db, sql_text "+
-			"FROM mysql.slow_log"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, pageSize, offset)...)
-	if err != nil {
-		return nil, wrapMySQLErr(err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var item types.MySQLSlowQuery
-		var startTime time.Time
-		var queryTime, lockTime, userHost []byte
-		var sqlText []byte
-		var dbName sql.NullString
-		if err := rows.Scan(&startTime, &queryTime, &lockTime,
-			&item.RowsSent, &item.RowsExamined, &userHost, &dbName, &sqlText); err != nil {
-			return nil, wrapMySQLErr(err)
-		}
-		item.StartTime = startTime.Format("2006-01-02 15:04:05")
-		item.QueryTime = string(queryTime)
-		item.LockTime = string(lockTime)
-		item.User, item.Host = parseUserHost(string(userHost))
-		item.DB = dbName.String
-		item.SQLText = truncateRunes(string(sqlText))
-		result.Items = append(result.Items, item)
-	}
-	return result, wrapRowsErr(rows.Err())
+	result.Items = items
+	return result, nil
 }
 
 func slowQueryCriteria(opts types.MySQLSlowQueryOptions) (where, order string, args []any) {
@@ -980,10 +993,6 @@ func (c *controller) WriteBackup(ctx context.Context, datasourceId int64, req *t
 		return nil, err
 	}
 
-	// 备份可能涉及大量读取，使用独立的长超时上下文
-	ctx, cancel := context.WithTimeout(ctx, sqlbackup.Timeout)
-	defer cancel()
-
 	// 解析目标表：未指定时取整库全部表
 	tables := req.Tables
 	if len(tables) == 0 {
@@ -1058,7 +1067,7 @@ func (c *controller) WriteBackup(ctx context.Context, datasourceId int64, req *t
 		result.TableNum++
 
 		if req.WithData {
-			started := time.Now()
+			started = time.Now()
 			truncated, full, err := backupTableData(ctx, dbConn, fullName, quoteIdent(table), maxRows, out)
 			rowDuration += time.Since(started)
 			if err != nil {
@@ -1088,7 +1097,11 @@ func (c *controller) WriteBackup(ctx context.Context, datasourceId int64, req *t
 }
 
 func backupTableData(ctx context.Context, dbConn *sql.DB, fullName, quotedTable string, maxRows int64, out *sqlbackup.Writer) (rowLimited, sizeLimited bool, err error) {
-	rows, err := dbConn.QueryContext(ctx, fmt.Sprintf("SELECT * FROM %s LIMIT %d", fullName, maxRows+1))
+	query := fmt.Sprintf("SELECT * FROM %s", fullName)
+	if maxRows > 0 {
+		query += fmt.Sprintf(" LIMIT %d", maxRows+1)
+	}
+	rows, err := dbConn.QueryContext(ctx, query)
 	if err != nil {
 		return false, false, wrapMySQLErr(err)
 	}
@@ -1107,7 +1120,7 @@ func backupTableData(ctx context.Context, dbConn *sql.DB, fullName, quotedTable 
 	rowCount := int64(0)
 	tuple := make([]byte, 0, 1024)
 	for rows.Next() {
-		if rowCount >= maxRows {
+		if maxRows > 0 && rowCount >= maxRows {
 			rowLimited = true
 			break
 		}
@@ -1132,7 +1145,10 @@ func backupTableData(ctx context.Context, dbConn *sql.DB, fullName, quotedTable 
 		return false, false, wrapMySQLErr(err)
 	}
 	ok, err := batch.Flush()
-	return rowLimited, !ok, err
+	if err != nil {
+		return false, false, err
+	}
+	return rowLimited, !ok, nil
 }
 
 func appendSQLLiteral(dst []byte, v interface{}) []byte {
@@ -1184,9 +1200,7 @@ func appendSQLString(dst, s []byte) []byte {
 	return append(dst, '\'')
 }
 
-// 仅管理员可调用
-func (c *controller) ExportTableStreaming(ginCtx *gin.Context, datasourceId int64, req *types.MySQLTableExportRequest) error {
-	// 参数校验
+func (c *controller) ExportTableStreaming(ctx context.Context, w io.Writer, datasourceId int64, req *types.MySQLTableExportRequest) error {
 	if req == nil || strings.TrimSpace(req.Database) == "" {
 		return apierrors.NewError(fmt.Errorf("database is required"), http.StatusBadRequest)
 	}
@@ -1199,39 +1213,23 @@ func (c *controller) ExportTableStreaming(ginCtx *gin.Context, datasourceId int6
 	if err := checkIdentifier("table", req.Table); err != nil {
 		return err
 	}
-
-	// 获取用户信息从 Gin Context（认证中间件已设置）
-	user, err := httputils.GetUserFromContext(ginCtx)
+	user, err := httputils.GetUserFromContext(ctx)
 	if err != nil {
 		return err
 	}
-
-	// 权限检查：仅管理员可执行导出
 	if user.Role != model.RoleRoot && user.Role != model.RoleAdmin {
 		return apierrors.ErrForbidden
 	}
-
-	// 获取数据库连接池
-	dbConn, _, err := c.connFor(ginCtx, datasourceId)
+	dbConn, _, err := c.connFor(ctx, datasourceId)
 	if err != nil {
 		return err
 	}
-
-	queryCtx, cancel := queryContext(ginCtx)
+	queryCtx, cancel := queryContext(ctx)
 	defer cancel()
-
-	// 归一化导出行数上限：未指定或超限时使用上限值
 	limit := req.Limit
 	if limit <= 0 || limit > maxExportRows {
 		limit = maxExportRows
 	}
-
-	// 设置 CSV 响应头
-	fileName := fmt.Sprintf("%s_%d.csv", req.Table, time.Now().Unix())
-	ginCtx.Header("Content-Type", "text/csv; charset=utf-8")
-	ginCtx.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileName))
-
-	// 获取列信息
 	colRows, err := dbConn.QueryContext(queryCtx,
 		"SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
 		req.Database, req.Table)
@@ -1252,8 +1250,6 @@ func (c *controller) ExportTableStreaming(ginCtx *gin.Context, datasourceId int6
 		return wrapMySQLErr(err)
 	}
 
-	// 写入 CSV 表头
-	writer := ginCtx.Writer
 	buf := make([]byte, 0, 4096)
 
 	for i, col := range columns {
@@ -1263,10 +1259,11 @@ func (c *controller) ExportTableStreaming(ginCtx *gin.Context, datasourceId int6
 		buf = append(buf, escapeCSVField(col)...)
 	}
 	buf = append(buf, '\r', '\n')
-	_, _ = writer.Write(buf)
+	if _, err := w.Write(buf); err != nil {
+		return err
+	}
 	buf = buf[:0]
 
-	// 构建查询并执行
 	fullName := quoteIdent(req.Database) + "." + quoteIdent(req.Table)
 	query := fmt.Sprintf("SELECT * FROM %s LIMIT %d", fullName, limit)
 
@@ -1276,22 +1273,19 @@ func (c *controller) ExportTableStreaming(ginCtx *gin.Context, datasourceId int6
 	}
 	defer rows.Close()
 
-	// 逐行写入 CSV
+	values := make([]interface{}, len(columns))
+	ptrs := make([]interface{}, len(columns))
+	for i := range values {
+		ptrs[i] = &values[i]
+	}
 	rowCount := int64(0)
 	for rows.Next() {
 		if rowCount >= limit {
 			break
 		}
-
-		values := make([]interface{}, len(columns))
-		ptrs := make([]interface{}, len(columns))
-		for i := range values {
-			ptrs[i] = &values[i]
-		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return wrapMySQLErr(err)
 		}
-
 		for i, val := range values {
 			if i > 0 {
 				buf = append(buf, ',')
@@ -1299,19 +1293,18 @@ func (c *controller) ExportTableStreaming(ginCtx *gin.Context, datasourceId int6
 			buf = append(buf, formatCSVValue(val)...)
 		}
 		buf = append(buf, '\r', '\n')
-
-		// 每 500 行或缓冲区满 64KB 时刷新
 		if rowCount%500 == 0 && rowCount > 0 || len(buf) > 64*1024 {
-			_, _ = writer.Write(buf)
+			if _, err := w.Write(buf); err != nil {
+				return err
+			}
 			buf = buf[:0]
 		}
-
 		rowCount++
 	}
-
-	// 写入最后剩余的缓冲区
 	if len(buf) > 0 {
-		_, _ = writer.Write(buf)
+		if _, err := w.Write(buf); err != nil {
+			return err
+		}
 	}
 
 	return nil

@@ -28,7 +28,8 @@ type meta struct {
 }
 
 type scanOptions struct {
-	Cursor uint64 `form:"cursor"`
+	Cursor string `form:"cursor"`
+	Node   string `form:"node"` // 集群模式：按主节点筛选，空表示扫描全部主节点
 	Match  string `form:"match"`
 	Count  int64  `form:"count"`
 	DB     *int   `form:"db"`
@@ -116,7 +117,7 @@ func (rr *redisRouter) scanRedisKeys(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	if r.Result, err = rr.c.Extension().Redis().ScanKeys(c, m.DatasourceId, opts.DB, opts.Cursor, opts.Match, opts.Count); err != nil {
+	if r.Result, err = rr.c.Extension().Redis().ScanKeys(c, m.DatasourceId, opts.DB, opts.Cursor, opts.Node, opts.Match, opts.Count); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
@@ -363,7 +364,8 @@ type slowlogOptions struct {
 }
 
 type clientKillOptions struct {
-	ID string `form:"id" binding:"required"`
+	ID   string `form:"id" binding:"required"`
+	Node string `form:"node"` // 集群模式下客户端所属主节点地址
 }
 
 func (rr *redisRouter) listRedisSlowLogs(c *gin.Context) {
@@ -415,7 +417,7 @@ func (rr *redisRouter) killRedisClient(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	if err = rr.c.Extension().Redis().KillClient(c, m.DatasourceId, opts.ID); err != nil {
+	if err = rr.c.Extension().Redis().KillClient(c, m.DatasourceId, opts.ID, opts.Node); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
