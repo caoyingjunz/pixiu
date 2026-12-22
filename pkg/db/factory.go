@@ -35,7 +35,7 @@ type ShareDaoFactory interface {
 	Permission() PermissionInterface
 	Datasource() DatasourceInterface
 	Runner() RunnerInterface
-	Assistant() AssistantInterface
+	Aiops() AiopsInterface
 	Alert() AlertInterface
 	Email() EmailInterface
 	RegistrationCode() RegistrationCodeInterface
@@ -65,7 +65,7 @@ func (f *shareDaoFactory) Agent() AgentInterface               { return newAgent
 func (f *shareDaoFactory) Permission() PermissionInterface     { return newPermission(f.db) }
 func (f *shareDaoFactory) Datasource() DatasourceInterface     { return newDatasource(f.db) }
 func (f *shareDaoFactory) Runner() RunnerInterface             { return newRunner(f.db) }
-func (f *shareDaoFactory) Assistant() AssistantInterface       { return newAssistant(f.db) }
+func (f *shareDaoFactory) Aiops() AiopsInterface               { return newAiops(f.db) }
 func (f *shareDaoFactory) Alert() AlertInterface               { return newAlert(f.db) }
 func (f *shareDaoFactory) Email() EmailInterface               { return newEmail(f.db) }
 func (f *shareDaoFactory) RegistrationCode() RegistrationCodeInterface {

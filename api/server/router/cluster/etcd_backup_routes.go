@@ -223,7 +223,7 @@ func (cr *clusterRouter) getEtcdBackupCerts(c *gin.Context) {
 		return
 	}
 	var err error
-	if r.Result, err = cr.c.EtcdBackup().GetNodeCerts(c, meta.ClusterId); err != nil {
+	if r.Result, err = cr.c.EtcdBackup().GetCerts(c, meta.ClusterId); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}

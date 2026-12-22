@@ -25,12 +25,13 @@ import (
 )
 
 const (
-	alertBaseURL        = "/pixiu/alerts"
-	alertRuleBaseURL    = alertBaseURL + "/rules"
-	alertEventBaseURL   = alertBaseURL + "/events"
-	alertChannelBaseURL = alertBaseURL + "/channels"
-	alertNotifyBaseURL  = alertBaseURL + "/notifications"
-	alertSilenceBaseURL = alertBaseURL + "/silences"
+	alertBaseURL           = "/pixiu/alerts"
+	alertRuleBaseURL       = alertBaseURL + "/rules"
+	alertEventBaseURL      = alertBaseURL + "/events"
+	alertChannelBaseURL    = alertBaseURL + "/channels"
+	alertNotifyBaseURL     = alertBaseURL + "/notifications"
+	alertSilenceBaseURL    = alertBaseURL + "/silences"
+	alertInhibitionBaseURL = alertBaseURL + "/inhibitions"
 )
 
 type router struct {
@@ -66,6 +67,7 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 			{Method: "GET", RelativePath: "", Handler: r.listEvents, Description: "List alert events"},
 			{Method: "GET", RelativePath: "/:eventId", Handler: r.getEvent, Description: "Get alert event"},
 			{Method: "PUT", RelativePath: "/:eventId/status", Handler: r.updateEventStatus, Description: "Update alert event status"},
+			{Method: "POST", RelativePath: "/:eventId/analyze", Handler: r.analyzeEvent, Description: "Trigger AI analysis for alert event"},
 		},
 	}
 	eventGroup.Register(ginEngine.Group(alertEventBaseURL), r.c.APIResource())
@@ -106,4 +108,17 @@ func (r *router) initRoutes(ginEngine *gin.Engine) {
 		},
 	}
 	silenceGroup.Register(ginEngine.Group(alertSilenceBaseURL), r.c.APIResource())
+
+	inhibitionGroup := &apiregistry.Group{
+		Name:    "告警",
+		BaseURL: alertInhibitionBaseURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "POST", RelativePath: "", Handler: r.createInhibition, Description: "Create alert inhibition"},
+			{Method: "PUT", RelativePath: "/:inhibitionId", Handler: r.updateInhibition, Description: "Update alert inhibition"},
+			{Method: "DELETE", RelativePath: "/:inhibitionId", Handler: r.deleteInhibition, Description: "Delete alert inhibition"},
+			{Method: "GET", RelativePath: "", Handler: r.listInhibitions, Description: "List alert inhibitions"},
+			{Method: "GET", RelativePath: "/:inhibitionId", Handler: r.getInhibition, Description: "Get alert inhibition"},
+		},
+	}
+	inhibitionGroup.Register(ginEngine.Group(alertInhibitionBaseURL), r.c.APIResource())
 }

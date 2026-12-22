@@ -39,8 +39,10 @@ import (
 const (
 	// kubeadm 默认把 etcd 相关证书放在 /etc/kubernetes/pki 下；
 	// 即便 etcd 是外部部署，apiserver 连接 etcd 用的客户端证书也在这里。
-	etcdPKIHostDir = "/etc/kubernetes/pki"
-	etcdCAHostFile = etcdPKIHostDir + "/etcd/ca.crt"
+	etcdPKIHostDir         = "/etc/kubernetes/pki"
+	etcdCAHostFile         = etcdPKIHostDir + "/etcd/ca.crt"
+	etcdClientCertHostFile = etcdPKIHostDir + "/apiserver-etcd-client.crt"
+	etcdClientKeyHostFile  = etcdPKIHostDir + "/apiserver-etcd-client.key"
 
 	// 单台节点读证书的超时：SSH 已建连，正常几百毫秒返回，超时即视作该节点不可用。
 	nodeCertReadTimeout = 20 * time.Second
@@ -48,32 +50,12 @@ const (
 	nodeFileMissingMarker = "pixiu-cert-file-missing"
 )
 
-// errNodeFileMissing 表示远端节点上没有该文件，调用方按候选顺序继续回退。
+// errNodeFileMissing 表示远端节点上没有该文件。
 var errNodeFileMissing = errors.New("文件不存在")
 
-// etcdClientCertCandidates 是「自动生成」读取控制面节点证书时的回退顺序：
-// apiserver 连 etcd 用的客户端证书优先，其次 kubeadm 自带的健康检查证书、etcd server 证书。
-var etcdClientCertCandidates = []struct {
-	Cert string
-	Key  string
-}{
-	{
-		Cert: etcdPKIHostDir + "/apiserver-etcd-client.crt",
-		Key:  etcdPKIHostDir + "/apiserver-etcd-client.key",
-	},
-	{
-		Cert: etcdPKIHostDir + "/etcd/healthcheck-client.crt",
-		Key:  etcdPKIHostDir + "/etcd/healthcheck-client.key",
-	},
-	{
-		Cert: etcdPKIHostDir + "/etcd/server.crt",
-		Key:  etcdPKIHostDir + "/etcd/server.key",
-	},
-}
-
-// GetNodeCerts 依次尝试集群的控制面节点，返回第一台读到的可用证书。
-// 证书只从固定的 /etc/kubernetes/pki 路径读取，不接受调用方传入路径。
-func (c *controller) GetNodeCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error) {
+// GetCerts 依次尝试集群的控制面节点，返回第一台读到的可用证书。
+// 证书只从 kubeadm 标准的 /etc/kubernetes/pki 下固定路径读取（CA + apiserver-etcd-client），不接受调用方传入路径。
+func (c *controller) GetCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error) {
 	cluster, err := c.getAuthorizedCluster(ctx, clusterId)
 	if err != nil {
 		return nil, err
@@ -212,31 +194,27 @@ func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBac
 	if err != nil {
 		return nil, fmt.Errorf("读取 %s 失败: %w", etcdCAHostFile, err)
 	}
-	for _, candidate := range etcdClientCertCandidates {
-		certPem, certErr := reader.read(readCtx, candidate.Cert)
-		if certErr != nil {
-			continue
-		}
-		keyPem, keyErr := reader.read(readCtx, candidate.Key)
-		if keyErr != nil {
-			continue
-		}
-		if certErr = checkClientCert(caPem, certPem, keyPem); certErr != nil {
-			klog.Warningf("node %s cert %s unusable: %v", node.Ip, candidate.Cert, certErr)
-			continue
-		}
-		return &types.EtcdBackupNodeCerts{
-			Node:     node.Ip,
-			Hostname: node.Name,
-			CAPath:   etcdCAHostFile,
-			CertPath: candidate.Cert,
-			KeyPath:  candidate.Key,
-			CAPem:    caPem,
-			CertPem:  certPem,
-			KeyPem:   keyPem,
-		}, nil
+	certPem, err := reader.read(readCtx, etcdClientCertHostFile)
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s 失败: %w", etcdClientCertHostFile, err)
 	}
-	return nil, fmt.Errorf("没有找到可用的 etcd 客户端证书（已依次尝试 apiserver-etcd-client、healthcheck-client、server）")
+	keyPem, err := reader.read(readCtx, etcdClientKeyHostFile)
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s 失败: %w", etcdClientKeyHostFile, err)
+	}
+	if err = checkClientCert(caPem, certPem, keyPem); err != nil {
+		return nil, fmt.Errorf("etcd 客户端证书不可用: %w", err)
+	}
+	return &types.EtcdBackupNodeCerts{
+		Node:     node.Ip,
+		Hostname: node.Name,
+		CAPath:   etcdCAHostFile,
+		CertPath: etcdClientCertHostFile,
+		KeyPath:  etcdClientKeyHostFile,
+		CAPem:    caPem,
+		CertPem:  certPem,
+		KeyPem:   keyPem,
+	}, nil
 }
 
 // nodeFileReader 在已建连的 SSH 上按路径读文件；非 root 账号走 sudo，与读取 admin.conf 的做法一致。
@@ -247,7 +225,7 @@ type nodeFileReader struct {
 }
 
 func (r *nodeFileReader) read(ctx context.Context, path string) (string, error) {
-	// 文件不存在时输出哨兵而不是报错，便于按候选列表回退
+	// 文件不存在时输出哨兵而不是报错，便于上游区分文件缺失与其他读取错误
 	script := fmt.Sprintf(`if [ -r %s ]; then base64 < %s | tr -d '\n'; else printf '%%s' '%s'; fi`,
 		path, path, nodeFileMissingMarker)
 	cmd := script

@@ -146,24 +146,25 @@ func (n *nodeController) preCreate(ctx context.Context, req *types.CreateNodeReq
 	return errors.ErrNodeIPExists
 }
 
-// 更新前置检查：资源存在 + 非超级管理员只能更新自己的节点
-func (n *nodeController) preUpdate(ctx context.Context, nodeId int64) error {
+// 更新前置检查：资源存在 + 非超级管理员只能更新自己的节点，返回已查询到的节点对象
+func (n *nodeController) preUpdate(ctx context.Context, nodeId int64) (*model.Node, error) {
 	object, err := n.factory.Plan().Node().Get(ctx, nodeId)
 	if err != nil {
 		if utilerrors.IsRecordNotFound(err) {
-			return errors.ErrNodeNotFound
+			return nil, errors.ErrNodeNotFound
 		}
 		klog.Errorf("get node %d: %v", nodeId, err)
-		return errors.ErrServerInternal
+		return nil, errors.ErrServerInternal
 	}
 	if err = util.CheckResourceAccess(ctx, n.factory, object.UserId, types.ResourceTypeNode, nodeId); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return object, nil
 }
 
 func (n *nodeController) Update(ctx context.Context, nodeId int64, req *types.UpdateNodeRequest) error {
-	if err := n.preUpdate(ctx, nodeId); err != nil {
+	object, err := n.preUpdate(ctx, nodeId)
+	if err != nil {
 		klog.Errorf("pre-update check failed for node(%d): %v", nodeId, err)
 		return err
 	}
@@ -182,7 +183,20 @@ func (n *nodeController) Update(ctx context.Context, nodeId int64, req *types.Up
 		updates["ip"] = *req.Ip
 	}
 	if req.Auth != nil {
-		authStr, e := req.Auth.Marshal()
+		// 凭据合并：空字段保留原值，避免前端「改用户名、密码留空」时把密码清空
+		var oldAuth types.PlanNodeAuth
+		if object.Auth != "" {
+			if e := oldAuth.Unmarshal(object.Auth); e != nil {
+				klog.Errorf("unmarshal auth of node %d: %v", nodeId, e)
+				return errors.ErrServerInternal
+			}
+		}
+		merged, e := oldAuth.ApplyPatch(*req.Auth)
+		if e != nil {
+			klog.Errorf("reject node %d auth patch: %v", nodeId, e)
+			return errors.ErrInvalidRequest
+		}
+		authStr, e := merged.Marshal()
 		if e != nil {
 			klog.Errorf("marshal auth: %v", e)
 			return errors.ErrInvalidRequest

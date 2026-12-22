@@ -24,6 +24,7 @@ import (
 	postgresrouter "github.com/caoyingjunz/pixiu/api/server/router/extension/postgres"
 	redisrouter "github.com/caoyingjunz/pixiu/api/server/router/extension/redis"
 	"github.com/caoyingjunz/pixiu/api/server/router/extension/sqlbackup"
+	"github.com/caoyingjunz/pixiu/api/server/router/extension/sqlimport"
 	storagerouter "github.com/caoyingjunz/pixiu/api/server/router/extension/storage"
 	"github.com/caoyingjunz/pixiu/cmd/app/options"
 )
@@ -41,6 +42,7 @@ func NewRouter(o *options.Options) {
 	mysqlrouter.RegisterMysql(o, group)
 	postgresrouter.RegisterPostgres(o, group)
 	storagerouter.RegisterStorage(o, group)
+	sqlimport.Register(o, group)
 	group.Entries = append(group.Entries, apiregistry.RouteEntry{
 		Method: "GET", RelativePath: sqlbackup.DownloadRoute, Handler: sqlbackup.Download, Description: "SQL 备份文件下载",
 	})

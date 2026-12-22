@@ -20,10 +20,10 @@ import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	"github.com/caoyingjunz/pixiu/pkg/controller/access"
 	"github.com/caoyingjunz/pixiu/pkg/controller/agent"
+	"github.com/caoyingjunz/pixiu/pkg/controller/aiops"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert"
 	"github.com/caoyingjunz/pixiu/pkg/controller/apiresource"
 	"github.com/caoyingjunz/pixiu/pkg/controller/apps"
-	"github.com/caoyingjunz/pixiu/pkg/controller/assistant"
 	"github.com/caoyingjunz/pixiu/pkg/controller/audit"
 	"github.com/caoyingjunz/pixiu/pkg/controller/auth"
 	"github.com/caoyingjunz/pixiu/pkg/controller/backup"
@@ -59,7 +59,7 @@ type PixiuInterface interface {
 	agent.AgentGetter
 	datasource.Getter
 	runner.RunnerGetter
-	assistant.Getter
+	aiops.Getter
 	alert.Getter
 	email.Getter
 	auth.Getter
@@ -75,6 +75,9 @@ type PixiuInterface interface {
 type pixiu struct {
 	cc      config.Config
 	factory db.ShareDaoFactory
+
+	// aiops 持有 MCP 工具注册表与 MCP Server，需要跨请求复用（SSE 会话/外部工具缓存），必须单例
+	aiopsCtrl aiops.Interface
 
 	// extension 扩展能力父接口，内部持有 redis 等子模块的单例 controller
 	extension extensioncontroller.Interface
@@ -93,7 +96,7 @@ func (p *pixiu) Audit() audit.Interface           { return audit.NewAudit(p.fact
 func (p *pixiu) Helm() helm.Interface             { return helm.NewHelm(p.factory) }
 func (p *pixiu) Agent() agent.Interface           { return agent.NewAgent(p.cc, p.factory) }
 func (p *pixiu) Datasource() datasource.Interface { return datasource.New(p.cc, p.factory) }
-func (p *pixiu) Assistant() assistant.Interface   { return assistant.New(p.cc, p.factory) }
+func (p *pixiu) Aiops() aiops.Interface           { return p.aiopsCtrl }
 func (p *pixiu) Alert() alert.Interface           { return alert.New(p.cc, p.factory) }
 func (p *pixiu) Email() email.Interface {
 	return email.New(p.cc, p.factory)
@@ -131,6 +134,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) PixiuInterface {
 	return &pixiu{
 		cc:        cfg,
 		factory:   f,
+		aiopsCtrl: aiops.New(cfg, f),
 		extension: extensioncontroller.New(cfg, f),
 	}
 }

@@ -29,13 +29,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	_ "github.com/go-sql-driver/mysql"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	datasourcecontroller "github.com/caoyingjunz/pixiu/pkg/controller/datasource"
+	"github.com/caoyingjunz/pixiu/pkg/controller/extension/sqlimport"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -43,9 +43,10 @@ import (
 
 const (
 	// 连接与操作超时保护
-	mysqlDialTimeout  = 5 * time.Second
-	mysqlOpTimeout    = 10 * time.Second
-	mysqlQueryTimeout = 30 * time.Second // SQL 控制台执行上限
+	mysqlDialTimeout         = 5 * time.Second
+	mysqlOpTimeout           = 10 * time.Second
+	mysqlQueryTimeoutDefault = 60 * time.Second // SQL 控制台查询默认超时（前端可传 timeout_seconds 覆盖）
+	mysqlQueryTimeoutMax     = 15 * time.Minute // SQL 控制台查询可配置的最大超时
 
 	maxCachedConns      = 64   // 连接池缓存上限，超过时按最近访问时间清理最旧连接
 	maxSessionInfo      = 2048 // PROCESSLIST Info 字段截断长度（rune）
@@ -72,6 +73,7 @@ type Interface interface {
 	ListDatabases(ctx context.Context, datasourceId int64) ([]types.MySQLDatabase, error)
 	ListDatabaseNames(ctx context.Context, datasourceId int64) ([]string, error)
 	ListTables(ctx context.Context, datasourceId int64, database string) ([]types.MySQLTable, error)
+	ListTableNames(ctx context.Context, datasourceId int64, database string) ([]string, error)
 	ListTableMetadata(ctx context.Context, datasourceId int64, database string, opts types.TableMetadataOptions) ([]string, error)
 	ListTablePage(ctx context.Context, datasourceId int64, database string, opts types.MySQLTablePageOptions) (*types.MySQLTablePage, error)
 	GetTableDetail(ctx context.Context, datasourceId int64, database, table string) (*types.MySQLTableDetail, error)
@@ -79,7 +81,8 @@ type Interface interface {
 	ExecuteSQL(ctx context.Context, datasourceId int64, req *types.MySQLQueryRequest) (*types.MySQLQueryResult, error)
 	// ExecuteBatchSQL SQL 控制台批量执行：服务端拆分语句并逐条执行，遇错即停，错误带语句序号
 	ExecuteBatchSQL(ctx context.Context, datasourceId int64, req *types.MySQLExecuteBatchRequest) (*types.MySQLExecuteBatchResult, error)
-	ImportSQL(ctx context.Context, datasourceId int64, req *types.MySQLExecuteBatchRequest) (*types.MySQLExecuteBatchResult, error)
+	CheckSQLImport(context.Context, int64, string) error
+	RunSQLImport(context.Context, int64, string, *sqlimport.Script, sqlimport.ProgressFunc) (*types.SQLImportResult, error)
 	// 用户权限管理（均仅管理员可调用）
 	ListUsers(ctx context.Context, datasourceId int64) ([]types.MySQLUser, error)
 	CreateUser(ctx context.Context, datasourceId int64, req *types.MySQLCreateUserRequest) error
@@ -93,8 +96,7 @@ type Interface interface {
 	// Backup 生成库/表的 SQL 文本备份，仅管理员可调用
 	Backup(ctx context.Context, datasourceId int64, req *types.MySQLBackupRequest) (*types.MySQLBackupResult, error)
 	WriteBackup(ctx context.Context, datasourceId int64, req *types.MySQLBackupRequest, dst io.Writer) (*types.SQLBackupSummary, error)
-	// ExportTableStreaming 流式导出表数据为 CSV，需要 gin.Context 以便直接写入响应体；仅管理员可调用
-	ExportTableStreaming(c *gin.Context, datasourceId int64, req *types.MySQLTableExportRequest) error
+	ExportTableStreaming(ctx context.Context, w io.Writer, datasourceId int64, req *types.MySQLTableExportRequest) error
 }
 
 type controller struct {
@@ -197,9 +199,11 @@ func openMySQL(cfg *types.MySQLSourceConfig) (*sql.DB, error) {
 	if err != nil {
 		return nil, apierrors.NewError(fmt.Errorf("failed to open mysql connection: %v", err), http.StatusBadGateway)
 	}
-	dbConn.SetMaxOpenConns(10)
-	dbConn.SetMaxIdleConns(2)
-	dbConn.SetConnMaxIdleTime(5 * time.Minute)
+	// 并发查询（概览/表详情）需要同时占用多条连接；空闲连接与最大连接对齐，
+	// 避免并发查询结束后立即回收连接、下次请求重新建连（MySQL 建连握手成本高）。
+	dbConn.SetMaxOpenConns(20)
+	dbConn.SetMaxIdleConns(10)
+	dbConn.SetConnMaxIdleTime(10 * time.Minute)
 	dbConn.SetConnMaxLifetime(30 * time.Minute)
 	return dbConn, nil
 }
@@ -234,7 +238,13 @@ func (c *controller) connFor(ctx context.Context, datasourceId int64) (*sql.DB, 
 	cfg := saved.Mysql
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var stale []*sql.DB
+	defer func() {
+		c.mu.Unlock()
+		for _, db := range stale {
+			_ = db.Close()
+		}
+	}()
 
 	cacheKey := strconv.FormatInt(datasourceId, 10)
 	fingerprint := configFingerprint(cfg)
@@ -245,9 +255,9 @@ func (c *controller) connFor(ctx context.Context, datasourceId int64) (*sql.DB, 
 		return cached.db, cfg, nil
 	}
 
-	// 配置变更或首次连接：关闭旧连接池并重建
+	// 配置变更或首次连接时替换连接池。
 	if cached, ok := c.conns[cacheKey]; ok {
-		_ = cached.db.Close()
+		stale = append(stale, cached.db)
 		delete(c.conns, cacheKey)
 	}
 
@@ -271,7 +281,7 @@ func (c *controller) connFor(ctx context.Context, datasourceId int64) (*sql.DB, 
 			}
 		}
 		if oldestKey != "" {
-			_ = c.conns[oldestKey].db.Close()
+			stale = append(stale, c.conns[oldestKey].db)
 			delete(c.conns, oldestKey)
 		}
 	}
@@ -302,7 +312,33 @@ func opContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func queryContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, mysqlQueryTimeout)
+	return context.WithTimeout(ctx, mysqlQueryTimeoutMax)
+}
+
+// consoleQueryTimeout SQL 控制台查询超时：未传按默认 60 秒，0 表示不限制，超过上限按上限收敛
+func consoleQueryTimeout(seconds *int) time.Duration {
+	if seconds == nil {
+		return mysqlQueryTimeoutDefault
+	}
+	if *seconds <= 0 {
+		return 0
+	}
+	if *seconds >= int(mysqlQueryTimeoutMax/time.Second) {
+		return mysqlQueryTimeoutMax
+	}
+	return time.Duration(*seconds) * time.Second
+}
+
+// mysqlTimeoutContext timeout<=0 表示不限制，仅跟随父 context 取消
+func mysqlTimeoutContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func consoleQueryContext(ctx context.Context, seconds *int) (context.Context, context.CancelFunc) {
+	return mysqlTimeoutContext(ctx, consoleQueryTimeout(seconds))
 }
 
 // validIdentifier 标识符（库名/表名）合法性：长度 1-64，不含反引号与 NUL；
@@ -383,17 +419,15 @@ func pingMySQL(ctx context.Context, dbConn *sql.DB, cfg *types.MySQLSourceConfig
 	defer cancel()
 
 	start := time.Now()
-	if err := dbConn.PingContext(ctx); err != nil {
+	// 用一次查询同时完成连通性校验与版本获取，省去单独的 Ping 往返
+	var version string
+	if err := dbConn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
 		result.Message = err.Error()
 		return result, nil
 	}
 	result.Connected = true
 	result.LatencyMs = time.Since(start).Milliseconds()
-
-	var version string
-	if err := dbConn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err == nil {
-		result.Version = version
-	}
+	result.Version = version
 	return result, nil
 }
 
@@ -442,7 +476,7 @@ func parseInt64(s string) int64 {
 	return n
 }
 
-// Info 实例概览：版本、连接数、QPS 估算、慢查询配置与数据体积
+// Info 实例概览。
 func (c *controller) Info(ctx context.Context, datasourceId int64) (*types.MySQLServerInfo, error) {
 	dbConn, _, err := c.connFor(ctx, datasourceId)
 	if err != nil {
@@ -452,17 +486,56 @@ func (c *controller) Info(ctx context.Context, datasourceId int64) (*types.MySQL
 	ctx, cancel := opContext(ctx)
 	defer cancel()
 
-	info := &types.MySQLServerInfo{}
-	if err := dbConn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&info.Version); err != nil {
-		return nil, wrapMySQLErr(err)
+	var (
+		wg                 sync.WaitGroup
+		version            string
+		versionErr         error
+		status, vars       map[string]string
+		statusErr, varsErr error
+		dbCount            int
+		sizeBytes          sql.NullInt64
+	)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		versionErr = dbConn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version)
+	}()
+	go func() {
+		defer wg.Done()
+		status, statusErr = scanStatusVars(ctx, dbConn,
+			"Uptime", "Threads_connected", "Questions", "Slow_queries",
+			"Innodb_rows_read", "Bytes_received", "Bytes_sent")
+	}()
+	go func() {
+		defer wg.Done()
+		vars, varsErr = scanVars(ctx, dbConn,
+			"max_connections", "read_only", "slow_query_log", "long_query_time", "slow_query_log_file")
+	}()
+	go func() {
+		defer wg.Done()
+		_ = dbConn.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ("+systemDatabases+")").
+			Scan(&dbCount)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = dbConn.QueryRowContext(ctx,
+			"SELECT SUM(DATA_LENGTH + INDEX_LENGTH) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ("+systemDatabases+")").
+			Scan(&sizeBytes)
+	}()
+	wg.Wait()
+
+	if versionErr != nil {
+		return nil, wrapMySQLErr(versionErr)
+	}
+	if statusErr != nil {
+		return nil, wrapMySQLErr(statusErr)
+	}
+	if varsErr != nil {
+		return nil, wrapMySQLErr(varsErr)
 	}
 
-	status, err := scanStatusVars(ctx, dbConn,
-		"Uptime", "Threads_connected", "Questions", "Slow_queries",
-		"Innodb_rows_read", "Bytes_received", "Bytes_sent")
-	if err != nil {
-		return nil, wrapMySQLErr(err)
-	}
+	info := &types.MySQLServerInfo{Version: version}
 	info.UptimeInSeconds = parseInt64(status["Uptime"])
 	info.ThreadsConnected = parseInt64(status["Threads_connected"])
 	info.QuestionCount = parseInt64(status["Questions"])
@@ -474,11 +547,6 @@ func (c *controller) Info(ctx context.Context, datasourceId int64) (*types.MySQL
 		info.QueriesPerSecond = info.QuestionCount / info.UptimeInSeconds
 	}
 
-	vars, err := scanVars(ctx, dbConn,
-		"max_connections", "read_only", "slow_query_log", "long_query_time", "slow_query_log_file")
-	if err != nil {
-		return nil, wrapMySQLErr(err)
-	}
 	info.MaxConnections = parseInt64(vars["max_connections"])
 	info.ReadOnly = strings.EqualFold(vars["read_only"], "ON") || vars["read_only"] == "1"
 	info.SlowQueryLog = vars["slow_query_log"]
@@ -486,16 +554,8 @@ func (c *controller) Info(ctx context.Context, datasourceId int64) (*types.MySQL
 	info.SlowQueryLogFile = vars["slow_query_log_file"]
 
 	// 用户库数量与总体积（information_schema 统计，失败不阻断概览）
-	var dbCount int
-	if err := dbConn.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ("+systemDatabases+")").
-		Scan(&dbCount); err == nil {
-		info.DatabaseCount = dbCount
-	}
-	var sizeBytes sql.NullInt64
-	if err := dbConn.QueryRowContext(ctx,
-		"SELECT SUM(DATA_LENGTH + INDEX_LENGTH) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ("+systemDatabases+")").
-		Scan(&sizeBytes); err == nil && sizeBytes.Valid {
+	info.DatabaseCount = dbCount
+	if sizeBytes.Valid {
 		info.DataSizeMB = sizeBytes.Int64 / 1024 / 1024
 	}
 	return info, nil
@@ -585,6 +645,35 @@ func (c *controller) ListTables(ctx context.Context, datasourceId int64, databas
 	return queryMySQLTables(ctx, dbConn, mysqlTableSelect+` WHERE TABLE_SCHEMA = ?`+mysqlBaseTableFilter+` ORDER BY TABLE_NAME`, database)
 }
 
+func (c *controller) ListTableNames(ctx context.Context, datasourceId int64, database string) ([]string, error) {
+	if err := checkIdentifier("database", database); err != nil {
+		return nil, err
+	}
+	dbConn, _, err := c.connFor(ctx, datasourceId)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := opContext(ctx)
+	defer cancel()
+
+	rows, err := dbConn.QueryContext(ctx,
+		`SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?`+mysqlBaseTableFilter+` ORDER BY TABLE_NAME`,
+		database)
+	if err != nil {
+		return nil, wrapMySQLErr(err)
+	}
+	defer rows.Close()
+	names := make([]string, 0)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, wrapMySQLErr(err)
+		}
+		names = append(names, name)
+	}
+	return names, wrapRowsErr(rows.Err())
+}
+
 // mysqlBaseTableFilter 只取基表：视图在「视图」菜单单独管理，
 // 混进表列表会被当作基表处理（SHOW CREATE TABLE / SHOW INDEX 均对视图报错）
 const mysqlBaseTableFilter = ` AND TABLE_TYPE = 'BASE TABLE'`
@@ -618,7 +707,7 @@ func queryMySQLTables(ctx context.Context, db *sql.DB, query string, args ...any
 	return tables, wrapRowsErr(rows.Err())
 }
 
-// GetTableDetail 表详情：DDL、列元数据、索引
+// GetTableDetail 表详情：DDL、列元数据、索引。
 func (c *controller) GetTableDetail(ctx context.Context, datasourceId int64, database, table string) (*types.MySQLTableDetail, error) {
 	if err := checkIdentifier("database", database); err != nil {
 		return nil, err
@@ -636,78 +725,103 @@ func (c *controller) GetTableDetail(ctx context.Context, datasourceId int64, dat
 
 	detail := &types.MySQLTableDetail{Name: table}
 
-	// 视图与基表的 SHOW CREATE 结果集列数不同（视图 4 列 / 基表 2 列），
-	// 且视图没有索引（SHOW INDEX 报 1347），需按对象类型分开处理
-	isView := strings.Contains(strings.ToUpper(mysqlObjectType(ctx, dbConn, database, table)), "VIEW")
+	var tableType string
+	_ = dbConn.QueryRowContext(ctx,
+		"SELECT IFNULL(TABLE_TYPE, ''), IFNULL(ENGINE, ''), IFNULL(TABLE_COMMENT, ''), IFNULL(TABLE_ROWS, 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+		database, table).Scan(&tableType, &detail.Engine, &detail.Comment, &detail.Rows)
+	isView := strings.Contains(strings.ToUpper(tableType), "VIEW")
 	showStmt := "SHOW CREATE TABLE "
 	if isView {
 		showStmt = "SHOW CREATE VIEW "
 	}
-	ddl, err := showCreateText(ctx, dbConn, showStmt+quoteIdent(database)+"."+quoteIdent(table))
-	if err != nil {
-		if !isView {
-			return nil, wrapMySQLErr(err)
+
+	var (
+		wg         sync.WaitGroup
+		ddl        string
+		ddlErr     error
+		columns    []types.MySQLColumn
+		colsErr    error
+		indexes    []types.MySQLIndex
+		indexesErr error
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		text, err := showCreateText(ctx, dbConn, showStmt+quoteIdent(database)+"."+quoteIdent(table))
+		if err != nil {
+			if !isView {
+				ddlErr = wrapMySQLErr(err)
+				return
+			}
+			// 缺少 SHOW VIEW 权限时降级为 information_schema 定义，避免表详情整体失败
+			text = mysqlViewDefinition(ctx, dbConn, database, table)
 		}
-		// 缺少 SHOW VIEW 权限时降级为 information_schema 定义，避免表详情整体失败
-		ddl = mysqlViewDefinition(ctx, dbConn, database, table)
-	}
-	detail.DDL = ddl
-
-	// 表元信息（引擎/估算行数/注释），查询失败不影响主流程
-	var engine, comment string
-	var estRows int64
-	if err := dbConn.QueryRowContext(ctx,
-		"SELECT IFNULL(ENGINE, ''), IFNULL(TABLE_COMMENT, ''), IFNULL(TABLE_ROWS, 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
-		database, table).Scan(&engine, &comment, &estRows); err == nil {
-		detail.Engine = engine
-		detail.Comment = comment
-		detail.Rows = estRows
-	}
-
-	// 列元数据
-	colRows, err := dbConn.QueryContext(ctx, `
+		ddl = text
+	}()
+	go func() {
+		defer wg.Done()
+		colRows, err := dbConn.QueryContext(ctx, `
 SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, IFNULL(COLUMN_KEY, ''),
        IFNULL(COLUMN_DEFAULT, ''), EXTRA, IFNULL(COLUMN_COMMENT, ''), ORDINAL_POSITION
 FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
 ORDER BY ORDINAL_POSITION`, database, table)
-	if err != nil {
-		return nil, wrapMySQLErr(err)
-	}
-	defer colRows.Close()
-
-	for colRows.Next() {
-		var col types.MySQLColumn
-		if err := colRows.Scan(&col.Name, &col.Type, &col.Null, &col.Key,
-			&col.Default, &col.Extra, &col.Comment, &col.OrdinalPos); err != nil {
-			return nil, wrapMySQLErr(err)
+		if err != nil {
+			colsErr = wrapMySQLErr(err)
+			return
 		}
-		detail.Columns = append(detail.Columns, col)
-	}
-	if err := colRows.Err(); err != nil {
-		return nil, wrapMySQLErr(err)
-	}
+		defer colRows.Close()
+		list := make([]types.MySQLColumn, 0)
+		for colRows.Next() {
+			var col types.MySQLColumn
+			if err := colRows.Scan(&col.Name, &col.Type, &col.Null, &col.Key,
+				&col.Default, &col.Extra, &col.Comment, &col.OrdinalPos); err != nil {
+				colsErr = wrapMySQLErr(err)
+				return
+			}
+			list = append(list, col)
+		}
+		if err := colRows.Err(); err != nil {
+			colsErr = wrapMySQLErr(err)
+			return
+		}
+		columns = list
+	}()
 
-	// 索引：视图没有索引且 SHOW INDEX 会报 1347，直接返回空列表
-	indexes := make([]types.MySQLIndex, 0)
+	// 索引：视图没有索引且 SHOW INDEX 会报 1347，直接跳过
 	if !isView {
-		if indexes, err = queryMySQLIndexes(ctx, dbConn, database, table); err != nil {
-			return nil, err
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			list, err := queryMySQLIndexes(ctx, dbConn, database, table)
+			if err != nil {
+				indexesErr = err
+				return
+			}
+			indexes = list
+		}()
 	}
-	detail.Indexes = indexes
-	return detail, nil
-}
+	wg.Wait()
 
-// mysqlObjectType 返回表对象类型（BASE TABLE / VIEW / SYSTEM VIEW），查询失败时返回空串按基表处理
-func mysqlObjectType(ctx context.Context, db *sql.DB, database, table string) string {
-	var tableType string
-	if err := db.QueryRowContext(ctx,
-		"SELECT TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
-		database, table).Scan(&tableType); err != nil {
-		return ""
+	if colsErr != nil {
+		return nil, colsErr
 	}
-	return tableType
+	if ddlErr != nil {
+		return nil, ddlErr
+	}
+	if indexesErr != nil {
+		return nil, indexesErr
+	}
+
+	detail.DDL = ddl
+	detail.Columns = columns
+	if isView {
+		detail.Indexes = make([]types.MySQLIndex, 0)
+	} else {
+		detail.Indexes = indexes
+	}
+	return detail, nil
 }
 
 // showCreateText 执行 SHOW CREATE TABLE/VIEW 并取第二列（DDL 文本）。

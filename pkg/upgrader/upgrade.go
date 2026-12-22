@@ -296,7 +296,7 @@ func (u *Upgrade) resolveImage(info *VersionInfo) (string, error) {
 }
 
 // deriveCommitID 从编译版本号推导 commit id：仅 dev 构建（<hash>-<14位yyyyMMddHHmmss时间戳>）
-// 可推导；发布镜像的编译版本是发布 tag（如 v2.0.2-beta.3），不含独立 commit，返回空串，
+// 可推导；发布镜像的编译版本是发布 tag（如 v2.0.2-beta.4），不含独立 commit，返回空串，
 // 避免把 tag 首段误当作 commit 上报。
 func deriveCommitID(buildVersion string) string {
 	parts := strings.SplitN(buildVersion, "-", 2)

@@ -532,7 +532,7 @@ func (c *cluster) addKubernetesRule(ctx context.Context, req *types.CreatePermis
 	if clusterSet.Config.TLSClientConfig.CAData != nil {
 		caData = clusterSet.Config.TLSClientConfig.CAData
 	}
-	kubeConfig := buildKubeconfig(req.Name, clusterSet.Config.Host, caData, token)
+	kubeConfig := buildKubeconfig(req.Name, clusterSet.Config.Host, clusterSet.Config.TLSClientConfig.ServerName, caData, token)
 	return kubeConfig, nil
 }
 
@@ -936,13 +936,14 @@ func createLegacyToken(ctx context.Context, client kubernetes.Interface, ns, nam
 	return "", fmt.Errorf("等待 SA(%s/%s) token 生成超时", ns, name)
 }
 
-func buildKubeconfig(name, server string, caData []byte, token string) string {
+func buildKubeconfig(name, server, tlsServerName string, caData []byte, token string) string {
 	config := clientcmdapi.Config{
 		Kind:       "Config",
 		APIVersion: "v1",
 		Clusters: map[string]*clientcmdapi.Cluster{
 			name: {
 				Server:                   server,
+				TLSServerName:            tlsServerName,
 				CertificateAuthorityData: caData,
 			},
 		},

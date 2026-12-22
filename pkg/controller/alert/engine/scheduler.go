@@ -198,6 +198,8 @@ func ruleWorkerHash(rule *model.AlertRule) string {
 		rule.NotifyChannels + "_" +
 		strconv.Itoa(NormalizeNotifyRepeatStep(rule.NotifyRepeatStep)) + "_" +
 		strconv.Itoa(NormalizeNotifyMaxNumber(rule.NotifyMaxNumber)) + "_" +
+		strconv.Itoa(rule.NotifyGroupWait) + "_" +
+		strconv.Itoa(rule.NotifyGroupInterval) + "_" +
 		rule.RuleConfig + "_" +
 		rule.EnableDaysOfWeek + "_" +
 		NormalizeEnableTime(rule.EnableStime) + "_" +

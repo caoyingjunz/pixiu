@@ -32,6 +32,7 @@ type AlertInterface interface {
 	Notification() AlertNotificationInterface
 	Channel() AlertChannelInterface
 	Silence() AlertSilenceInterface
+	Inhibition() AlertInhibitionInterface
 }
 
 type alert struct {
@@ -47,6 +48,7 @@ func (a *alert) Event() AlertEventInterface               { return &alertEvent{d
 func (a *alert) Notification() AlertNotificationInterface { return &alertNotification{db: a.db} }
 func (a *alert) Channel() AlertChannelInterface           { return &alertChannel{db: a.db} }
 func (a *alert) Silence() AlertSilenceInterface           { return &alertSilence{db: a.db} }
+func (a *alert) Inhibition() AlertInhibitionInterface     { return &alertInhibition{db: a.db} }
 
 type AlertRuleInterface interface {
 	Create(ctx context.Context, object *model.AlertRule) (*model.AlertRule, error)
@@ -136,7 +138,7 @@ type AlertEventInterface interface {
 	Count(ctx context.Context, opts ...Options) (int64, error)
 
 	GetActive(ctx context.Context, ruleId int64, resourceType, resourceName string) (*model.AlertEvent, error)
-	UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error
+	UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error
 }
 
 type alertEvent struct{ db *gorm.DB }
@@ -164,8 +166,8 @@ func (a *alertEvent) Update(ctx context.Context, id int64, resourceVersion int64
 	return nil
 }
 
-// UpdateSilent 内部更新事件字段，不修改 resource_version，避免影响外部请求的乐观锁
-func (a *alertEvent) UpdateSilent(ctx context.Context, id int64, updates map[string]interface{}) error {
+// UpdateWithoutVersion 内部更新事件字段，不修改 resource_version，避免影响外部请求的乐观锁
+func (a *alertEvent) UpdateWithoutVersion(ctx context.Context, id int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	f := a.db.WithContext(ctx).Model(&model.AlertEvent{}).Where("id = ?", id).Updates(updates)
 	if f.Error != nil {
@@ -234,6 +236,9 @@ type AlertNotificationInterface interface {
 
 	Count(ctx context.Context, opts ...Options) (int64, error)
 	ListPending(ctx context.Context, limit int) ([]model.AlertNotification, error)
+	GetPendingByGroupKey(ctx context.Context, groupKey string) (*model.AlertNotification, error)
+	ListPendingDue(ctx context.Context, now time.Time, limit int) ([]model.AlertNotification, error)
+	GetLatestSentByGroupKey(ctx context.Context, groupKey string) (*model.AlertNotification, error)
 }
 
 type alertNotification struct{ db *gorm.DB }
@@ -310,6 +315,58 @@ func (a *alertNotification) ListPending(ctx context.Context, limit int) ([]model
 		return nil, err
 	}
 	return objects, nil
+}
+
+func (a *alertNotification) GetPendingByGroupKey(ctx context.Context, groupKey string) (*model.AlertNotification, error) {
+	if groupKey == "" {
+		return nil, nil
+	}
+	var object model.AlertNotification
+	err := a.db.WithContext(ctx).
+		Where("status = ? and group_key = ?", model.AlertNotificationStatusPending, groupKey).
+		Order("id asc").
+		First(&object).Error
+	if err != nil {
+		if errors.IsRecordNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &object, nil
+}
+
+func (a *alertNotification) ListPendingDue(ctx context.Context, now time.Time, limit int) ([]model.AlertNotification, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var objects []model.AlertNotification
+	err := a.db.WithContext(ctx).
+		Where("status = ? and (scheduled_at IS NULL OR scheduled_at <= ?)", model.AlertNotificationStatusPending, now).
+		Order("id asc").
+		Limit(limit).
+		Find(&objects).Error
+	if err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+func (a *alertNotification) GetLatestSentByGroupKey(ctx context.Context, groupKey string) (*model.AlertNotification, error) {
+	if groupKey == "" {
+		return nil, nil
+	}
+	var object model.AlertNotification
+	err := a.db.WithContext(ctx).
+		Where("status = ? and group_key = ? and sent_at IS NOT NULL", model.AlertNotificationStatusSuccess, groupKey).
+		Order("sent_at desc, id desc").
+		First(&object).Error
+	if err != nil {
+		if errors.IsRecordNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &object, nil
 }
 
 func (a *alertNotification) Delete(ctx context.Context, opts ...Options) (int64, error) {
@@ -494,4 +551,84 @@ func (a *alertSilence) ListActive(ctx context.Context, now time.Time) ([]model.A
 		return nil, err
 	}
 	return objects, nil
+}
+
+type AlertInhibitionInterface interface {
+	Create(ctx context.Context, object *model.AlertInhibition) (*model.AlertInhibition, error)
+	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
+	Delete(ctx context.Context, id int64) error
+	Get(ctx context.Context, id int64) (*model.AlertInhibition, error)
+	List(ctx context.Context, opts ...Options) ([]model.AlertInhibition, error)
+	Count(ctx context.Context, opts ...Options) (int64, error)
+}
+
+type alertInhibition struct{ db *gorm.DB }
+
+func (a *alertInhibition) Create(ctx context.Context, object *model.AlertInhibition) (*model.AlertInhibition, error) {
+	now := time.Now()
+	object.GmtCreate = now
+	object.GmtModified = now
+	if err := a.db.WithContext(ctx).Create(object).Error; err != nil {
+		return nil, err
+	}
+	return object, nil
+}
+
+func (a *alertInhibition) Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error {
+	updates["gmt_modified"] = time.Now()
+	updates["resource_version"] = resourceVersion + 1
+	f := a.db.WithContext(ctx).Model(&model.AlertInhibition{}).Where("id = ? and resource_version = ?", id, resourceVersion).Updates(updates)
+	if f.Error != nil {
+		return f.Error
+	}
+	if f.RowsAffected == 0 {
+		return errors.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (a *alertInhibition) Delete(ctx context.Context, id int64) error {
+	f := a.db.WithContext(ctx).Where("id = ?", id).Delete(&model.AlertInhibition{})
+	if f.Error != nil {
+		return f.Error
+	}
+	if f.RowsAffected == 0 {
+		return errors.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (a *alertInhibition) Get(ctx context.Context, id int64) (*model.AlertInhibition, error) {
+	var object model.AlertInhibition
+	if err := a.db.WithContext(ctx).Where("id = ?", id).First(&object).Error; err != nil {
+		if errors.IsRecordNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &object, nil
+}
+
+func (a *alertInhibition) List(ctx context.Context, opts ...Options) ([]model.AlertInhibition, error) {
+	var objects []model.AlertInhibition
+	tx := a.db.WithContext(ctx)
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	if err := tx.Find(&objects).Error; err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+func (a *alertInhibition) Count(ctx context.Context, opts ...Options) (int64, error) {
+	var total int64
+	tx := a.db.WithContext(ctx).Model(&model.AlertInhibition{})
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	if err := tx.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
 }

@@ -27,6 +27,9 @@ import (
 
 type ExecutionInterface interface {
 	Create(ctx context.Context, object *model.Execution) (*model.Execution, error)
+	List(ctx context.Context, opts ...Options) ([]model.Execution, error)
+	Count(ctx context.Context, opts ...Options) (int64, error)
+	BindConversation(ctx context.Context, requestId string, conversationId int64) error
 }
 
 type execution struct {
@@ -45,4 +48,40 @@ func (a *execution) Create(ctx context.Context, object *model.Execution) (*model
 		return nil, err
 	}
 	return object, nil
+}
+
+func (a *execution) List(ctx context.Context, opts ...Options) ([]model.Execution, error) {
+	var objects []model.Execution
+	tx := a.db.WithContext(ctx)
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	if err := tx.Find(&objects).Error; err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+func (a *execution) Count(ctx context.Context, opts ...Options) (int64, error) {
+	var total int64
+	tx := a.db.WithContext(ctx).Model(&model.Execution{})
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	if err := tx.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// BindConversation associates execution records created during a new
+// conversation's first turn (conversation_id = 0) with the persisted conversation.
+func (a *execution) BindConversation(ctx context.Context, requestId string, conversationId int64) error {
+	if requestId == "" || conversationId <= 0 {
+		return nil
+	}
+	return a.db.WithContext(ctx).
+		Model(&model.Execution{}).
+		Where("request_id = ? AND conversation_id = 0", requestId).
+		Update("conversation_id", conversationId).Error
 }

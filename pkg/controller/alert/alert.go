@@ -20,6 +20,7 @@ import (
 	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/channel"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/event"
+	"github.com/caoyingjunz/pixiu/pkg/controller/alert/inhibition"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/notification"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/rule"
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/silence"
@@ -36,6 +37,7 @@ type Interface interface {
 	Channel() channel.Interface
 	Notification() notification.Interface
 	Silence() silence.Interface
+	Inhibition() inhibition.Interface
 }
 
 type controller struct {
@@ -46,6 +48,7 @@ type controller struct {
 	channel      channel.Interface
 	notification notification.Interface
 	silence      silence.Interface
+	inhibition   inhibition.Interface
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
@@ -57,6 +60,7 @@ func New(cfg config.Config, f db.ShareDaoFactory) Interface {
 		channel:      channel.New(cfg, f),
 		notification: notification.New(cfg, f),
 		silence:      silence.New(cfg, f),
+		inhibition:   inhibition.New(cfg, f),
 	}
 }
 
@@ -78,4 +82,8 @@ func (c *controller) Notification() notification.Interface {
 
 func (c *controller) Silence() silence.Interface {
 	return c.silence
+}
+
+func (c *controller) Inhibition() inhibition.Interface {
+	return c.inhibition
 }

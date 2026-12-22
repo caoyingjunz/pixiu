@@ -20,7 +20,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
@@ -28,7 +27,6 @@ import (
 const (
 	MaxBytes      = 128 << 20
 	MaxTables     = 200
-	Timeout       = 5 * time.Minute
 	previewBytes  = 12000
 	footerReserve = 512
 )
@@ -77,8 +75,11 @@ func (w *Writer) Finish(summary *types.SQLBackupSummary, footer string, sizeLimi
 		footer = sizeNote + footer
 		summary.Truncated = true
 	}
-	if int64(len(footer)) > w.limit-w.size || w.size == 0 {
+	if w.size == 0 {
 		return errors.New("SQL backup has no writable content")
+	}
+	if int64(len(footer)) > w.limit-w.size {
+		return errors.New("SQL backup footer exceeds size limit")
 	}
 	if err := w.write(footer); err != nil {
 		return err
@@ -104,13 +105,8 @@ func NewInserts(out *Writer, prefix string) *Inserts {
 }
 
 func (b *Inserts) RowBytes(tuple []byte) (bool, error) {
-	return b.add(len(tuple), func() {
-		b.buf = append(b.buf, tuple...)
-	})
-}
-
-func (b *Inserts) add(n int, appendTuple func()) (bool, error) {
-	if b.rows > 0 && (b.rows >= 50 || b.size+n > 64<<10) {
+	n := len(tuple)
+	if b.rows > 0 && (b.rows >= 200 || b.size+n > 1<<20) {
 		if ok, err := b.Flush(); !ok || err != nil {
 			return ok, err
 		}
@@ -118,10 +114,10 @@ func (b *Inserts) add(n int, appendTuple func()) (bool, error) {
 	if b.rows > 0 {
 		b.buf = append(b.buf, ',', '\n')
 	}
-	appendTuple()
+	b.buf = append(b.buf, tuple...)
 	b.rows++
 	b.size += n + 2
-	if b.size >= 64<<10 {
+	if b.size >= 1<<20 {
 		return b.Flush()
 	}
 	return true, nil

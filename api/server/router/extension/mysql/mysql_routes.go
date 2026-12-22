@@ -22,12 +22,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
 	"github.com/caoyingjunz/pixiu/api/server/router/extension/sqlbackup"
+	"github.com/caoyingjunz/pixiu/api/server/router/extension/sqlimport"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
@@ -148,7 +151,9 @@ func (mr *mysqlRouter) listTables(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	if c.Request.URL.Query().Has("metadata") {
+	if c.Query("namesOnly") == "true" {
+		r.Result, err = mr.c.Extension().Mysql().ListTableNames(c, m.DatasourceId, opts.Database)
+	} else if c.Request.URL.Query().Has("metadata") {
 		var metadata types.TableMetadataOptions
 		if err = c.ShouldBindQuery(&metadata); err != nil {
 			httputils.SetFailed(c, r, err)
@@ -231,17 +236,25 @@ func (mr *mysqlRouter) executeBatchSQL(c *gin.Context) {
 	httputils.SetSuccess(c, r)
 }
 
-const maxLegacyImportBodyBytes = types.MySQLImportMaxBytes + (2 << 20)
-
 // importSQL accepts a raw SQL script and keeps compatibility with multipart and JSON clients.
 func (mr *mysqlRouter) importSQL(c *gin.Context) {
 	r := httputils.NewResponse()
 	contentType := c.ContentType()
-	bodyLimit := int64(maxLegacyImportBodyBytes)
-	if contentType == "application/octet-stream" {
-		bodyLimit = types.MySQLImportMaxBytes
+	maxFileBytes := mr.c.Extension().SQLImports().Options().MaxFileBytes
+	bodyLimit := maxFileBytes
+	if bodyLimit > 0 && contentType != "application/octet-stream" {
+		bodyLimit += 2 << 20
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bodyLimit)
+	if contentType == "application/octet-stream" {
+		bodyLimit = maxFileBytes
+	}
+	if bodyLimit > 0 && c.Request.ContentLength > bodyLimit {
+		httputils.SetFailed(c, r, importReadError(&http.MaxBytesError{Limit: bodyLimit}))
+		return
+	}
+	if bodyLimit > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bodyLimit)
+	}
 	defer c.Request.Body.Close()
 
 	var m meta
@@ -251,14 +264,11 @@ func (mr *mysqlRouter) importSQL(c *gin.Context) {
 	}
 
 	var req types.MySQLExecuteBatchRequest
+	var script io.Reader
 	switch contentType {
 	case "application/octet-stream":
-		script, readErr := readImportScript(c.Request.Body)
-		if readErr != nil {
-			httputils.SetFailed(c, r, readErr)
-			return
-		}
-		req = types.MySQLExecuteBatchRequest{Database: c.Query("database"), SQL: script}
+		req.Database = c.Query("database")
+		script = c.Request.Body
 	case "multipart/form-data":
 		reader, mrErr := c.Request.MultipartReader()
 		if mrErr != nil {
@@ -286,12 +296,12 @@ func (mr *mysqlRouter) importSQL(c *gin.Context) {
 				req.Database = string(val)
 			case "file":
 				hasFile = true
-				script, readErr := readImportScript(part)
+				text, readErr := readImportScript(part, maxFileBytes)
 				if readErr != nil {
 					httputils.SetFailed(c, r, readErr)
 					return
 				}
-				req.SQL = script
+				req.SQL = text
 			default:
 				_ = part.Close()
 			}
@@ -311,7 +321,27 @@ func (mr *mysqlRouter) importSQL(c *gin.Context) {
 		}
 	}
 
-	result, err := mr.c.Extension().Mysql().ImportSQL(c, m.DatasourceId, &req)
+	if script == nil {
+		if maxFileBytes > 0 && int64(len(req.SQL)) > maxFileBytes {
+			httputils.SetFailed(c, r, importReadError(&http.MaxBytesError{Limit: maxFileBytes}))
+			return
+		}
+		script = strings.NewReader(req.SQL)
+	}
+	size := int64(len(req.SQL))
+	if contentType == "application/octet-stream" {
+		size = c.Request.ContentLength
+		if size < 0 {
+			size = 0
+		}
+	}
+	body := io.NopCloser(script)
+	if contentType == "application/octet-stream" {
+		body = c.Request.Body
+	}
+	result, err := sqlimport.Legacy(c, mr.c.Extension(), types.SQLImportRequest{
+		Engine: "mysql", DatasourceID: m.DatasourceId, Database: req.Database, SizeBytes: size,
+	}, body)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
@@ -320,10 +350,17 @@ func (mr *mysqlRouter) importSQL(c *gin.Context) {
 	httputils.SetSuccess(c, r)
 }
 
-func readImportScript(body io.Reader) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(body, types.MySQLImportMaxBytes+1))
-	if len(data) > types.MySQLImportMaxBytes {
-		err = &http.MaxBytesError{Limit: types.MySQLImportMaxBytes}
+func readImportScript(body io.Reader, maxBytes int64) (string, error) {
+	if maxBytes <= 0 {
+		data, err := io.ReadAll(body)
+		if err != nil {
+			return "", importReadError(err)
+		}
+		return string(data), nil
+	}
+	data, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
+	if int64(len(data)) > maxBytes {
+		err = &http.MaxBytesError{Limit: maxBytes}
 	}
 	if err != nil {
 		return "", importReadError(err)
@@ -498,9 +535,23 @@ func (mr *mysqlRouter) backupFile(c *gin.Context) {
 	var req struct {
 		types.MySQLBackupRequest
 		Filename string `json:"filename"`
+		Direct   bool   `json:"direct"`
 	}
 	if err := httputils.ShouldBindAny(c, &req, &m, nil); err != nil {
 		httputils.SetFailed(c, httputils.NewResponse(), err)
+		return
+	}
+	if req.Direct {
+		user, err := httputils.GetUserFromContext(c)
+		if err != nil {
+			httputils.SetFailed(c, httputils.NewResponse(), err)
+			return
+		}
+		generate := func(ctx context.Context, dst io.Writer) (*types.SQLBackupSummary, error) {
+			ctx = httputils.WithUserContext(ctx, user)
+			return mr.c.Extension().Mysql().WriteBackup(ctx, m.DatasourceId, &req.MySQLBackupRequest, dst)
+		}
+		sqlbackup.ServeDirect(c, req.Filename, generate)
 		return
 	}
 	sqlbackup.Serve(c, req.Filename, func(ctx context.Context, dst io.Writer) (*types.SQLBackupSummary, error) {
@@ -521,9 +572,30 @@ func (mr *mysqlRouter) exportTable(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	// CSV 响应体由 Controller 流式写出，成功时不再重复设置响应
-	if err = mr.c.Extension().Mysql().ExportTableStreaming(c, m.DatasourceId, &req); err != nil {
-		httputils.SetFailed(c, r, err)
+	writer := &csvExportWriter{
+		ResponseWriter: c.Writer,
+		filename:       fmt.Sprintf("%s_%d.csv", req.Table, time.Now().Unix()),
+	}
+	if err = mr.c.Extension().Mysql().ExportTableStreaming(c, writer, m.DatasourceId, &req); err != nil {
+		if !writer.started {
+			httputils.SetFailed(c, r, err)
+		}
 		return
 	}
+}
+
+type csvExportWriter struct {
+	http.ResponseWriter
+	filename string
+	started  bool
+}
+
+func (w *csvExportWriter) Write(p []byte) (int, error) {
+	if !w.started {
+		header := w.Header()
+		header.Set("Content-Type", "text/csv; charset=utf-8")
+		header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", w.filename))
+		w.started = true
+	}
+	return w.ResponseWriter.Write(p)
 }

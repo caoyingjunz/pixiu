@@ -65,8 +65,8 @@ type Interface interface {
 	// DownloadBackup 生成备份快照的下载链接
 	DownloadBackup(ctx context.Context, clusterId, recordId int64) (*types.StoragePresignedObject, error)
 
-	// GetNodeCerts 从控制面节点读取 etcd 客户端证书，供创建页「自动生成」回填
-	GetNodeCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error)
+	// GetCerts 从控制面节点读取 etcd 客户端证书，供创建页「自动生成」回填
+	GetCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error)
 	// EvaluateOnce 扫描启用中的计划，触发到期备份并回收僵死记录
 	EvaluateOnce(ctx context.Context) error
 }
