@@ -34,9 +34,8 @@ func (c *controller) encryptionKey() []byte {
 }
 
 func (c *controller) decryptPrivateKey(value string) (string, error) {
-	// 兼容开发阶段已保存的 PEM，计划再次保存时会加密。
-	if value == "" || strings.HasPrefix(strings.TrimSpace(value), "-----BEGIN ") {
-		return value, nil
+	if value == "" {
+		return "", nil
 	}
 	return encryptutil.Decrypt(value, c.encryptionKey())
 }

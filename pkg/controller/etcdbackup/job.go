@@ -58,7 +58,7 @@ const (
 
 	// defaultBackupImage 是计划未指定镜像时的兜底值，需同时提供 etcdctl（或 etcdutl）、rclone 与 s5cmd。
 	// 正常路径用计划里保存的镜像（创建页「镜像配置」），不再读 config.yaml。
-	defaultBackupImage = "crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.5"
+	defaultBackupImage = "crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.4"
 )
 
 // jobTarget 描述一次备份 Pod 要直连的 etcd 地址。
@@ -189,8 +189,8 @@ func (c *controller) createBackupSecret(ctx context.Context, cs client.ClusterSe
 }
 
 func (c *controller) createBackupJob(ctx context.Context, cs client.ClusterSet, name, secretName string, recordId int64, image, objectKey string) error {
-	// 镜像由备份计划提供（创建页可改），历史计划没有值或仍是旧默认镜像时用默认镜像，保证旧数据仍能执行。
-	image = resolveBackupImage(image)
+	// 镜像由备份计划提供（创建页可改），未指定时用默认镜像。
+	image = firstNonEmpty(strings.TrimSpace(image), defaultBackupImage)
 	sizeLimit := resource.MustParse(backupWorkSizeLimit)
 	backoff := int32(0)
 	deadline := int64(backupJobDeadline.Seconds())

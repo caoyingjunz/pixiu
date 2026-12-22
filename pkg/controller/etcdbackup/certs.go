@@ -22,12 +22,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/pkg/db"
@@ -37,12 +35,12 @@ import (
 )
 
 const (
-	// kubeadm 默认把 etcd 相关证书放在 /etc/kubernetes/pki 下；
-	// 即便 etcd 是外部部署，apiserver 连接 etcd 用的客户端证书也在这里。
-	etcdPKIHostDir         = "/etc/kubernetes/pki"
-	etcdCAHostFile         = etcdPKIHostDir + "/etcd/ca.crt"
-	etcdClientCertHostFile = etcdPKIHostDir + "/apiserver-etcd-client.crt"
-	etcdClientKeyHostFile  = etcdPKIHostDir + "/apiserver-etcd-client.key"
+	// kubeadm 在 /etc/kubernetes/pki/etcd 下自带 ca.crt 与 healthcheck-client.crt/.key
+	// （healthcheck-client 证书带 clientAuth EKU，专为 etcdctl 健康检查/访问签发），三个文件同目录。
+	etcdPKIHostDir         = "/etc/kubernetes/pki/etcd"
+	etcdCAHostFile         = etcdPKIHostDir + "/ca.crt"
+	etcdClientCertHostFile = etcdPKIHostDir + "/healthcheck-client.crt"
+	etcdClientKeyHostFile  = etcdPKIHostDir + "/healthcheck-client.key"
 
 	// 单台节点读证书的超时：SSH 已建连，正常几百毫秒返回，超时即视作该节点不可用。
 	nodeCertReadTimeout = 20 * time.Second
@@ -54,13 +52,13 @@ const (
 var errNodeFileMissing = errors.New("文件不存在")
 
 // GetCerts 依次尝试集群的控制面节点，返回第一台读到的可用证书。
-// 证书只从 kubeadm 标准的 /etc/kubernetes/pki 下固定路径读取（CA + apiserver-etcd-client），不接受调用方传入路径。
-func (c *controller) GetCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error) {
+// 证书只从 kubeadm 标准的 /etc/kubernetes/pki/etcd 下固定路径读取（ca.crt + healthcheck-client），不接受调用方传入路径。
+func (c *controller) GetCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupCerts, error) {
 	cluster, err := c.getAuthorizedCluster(ctx, clusterId)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := c.certSourceNodes(ctx, cluster)
+	nodes, err := c.certEtcdNodes(ctx, cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -77,100 +75,41 @@ func (c *controller) GetCerts(ctx context.Context, clusterId int64) (*types.Etcd
 	return nil, fmt.Errorf("读取 etcd 证书失败：%s", strings.Join(failures, "；"))
 }
 
-// certSourceNodes 返回可用来读证书的控制面节点。
-// 节点凭据只对 pixiu 纳管的节点存在（部署写入的 plan 节点，或扩容写入 cluster_id 的节点），
-// 导入类集群一般没有，此时提示改为手动上传证书。
-func (c *controller) certSourceNodes(ctx context.Context, cluster *model.Cluster) ([]model.Node, error) {
-	var (
-		masters []model.Node
-		seen    = make(map[int64]struct{})
-	)
-	collect := func(list []model.Node) {
-		for _, node := range list {
-			if _, ok := seen[node.Id]; ok {
-				continue
-			}
-			seen[node.Id] = struct{}{}
-			if !strings.Contains(strings.ToLower(node.Role), model.MasterRole) {
-				continue
-			}
-			// 没有 IP 或没存认证信息就没法 SSH，跳过避免后面报难懂的错误
-			if node.Ip == "" || node.Auth == "" {
-				continue
-			}
-			masters = append(masters, node)
-		}
+// certEtcdNodes 返回可用来读证书的控制面节点。
+// 控制面（master）节点只来自 pixiu 部署计划（node.plan_id = cluster.PlanId）：
+// 扩容只加入 worker（role=node），不产生 master 节点；导入/授权集群没有部署计划（PlanId == 0），
+// 也没有纳管控制面节点，此时提示改为手动上传证书。
+func (c *controller) certEtcdNodes(ctx context.Context, cluster *model.Cluster) ([]model.Node, error) {
+	if cluster.ClusterType != model.ClusterTypeCustom || cluster.PlanId <= 0 {
+		return nil, fmt.Errorf("仅自建集群支持自动读取 etcd 证书，请手动上传")
 	}
-	if cluster.PlanId > 0 {
-		list, err := c.factory.Plan().Node().List(ctx, db.WithPlanIdEq(cluster.PlanId))
-		if err != nil {
-			return nil, err
-		}
-		collect(list)
+	if cluster.PermissionId != 0 {
+		return nil, fmt.Errorf("仅主集群支持自动读取 etcd 证书，请手动上传")
 	}
-	list, err := c.factory.Plan().Node().List(ctx, db.WithClusterIdEq(cluster.Id))
+
+	list, err := c.factory.Plan().Node().List(ctx, db.WithPlanIdEq(cluster.PlanId))
 	if err != nil {
 		return nil, err
 	}
-	collect(list)
+	var masters []model.Node
+	for _, node := range list {
+		if !strings.Contains(strings.ToLower(node.Role), model.MasterRole) {
+			continue
+		}
+		// 没有 IP 或没存认证信息就没法 SSH，跳过避免后面报难懂的错误
+		if node.Ip == "" || node.Auth == "" {
+			continue
+		}
+		masters = append(masters, node)
+	}
 	if len(masters) == 0 {
 		return nil, fmt.Errorf("该集群没有纳管控制面节点，无法自动读取 etcd 证书，请手动上传")
 	}
-
-	// K8s 侧能读到时，把真实存在的控制面节点排在前面，少试一台已下线的主机。
-	live, err := c.liveControlPlaneNodes(ctx, cluster)
-	if err != nil || len(live) == 0 {
-		return masters, nil
-	}
-	rank := make(map[string]int, len(live))
-	for i, name := range live {
-		rank[name] = i
-	}
-	sort.SliceStable(masters, func(i, j int) bool {
-		return nodeRank(masters[i].Name, rank) < nodeRank(masters[j].Name, rank)
-	})
 	return masters, nil
 }
 
-func nodeRank(name string, rank map[string]int) int {
-	if index, ok := rank[name]; ok {
-		return index
-	}
-	return len(rank)
-}
-
-// liveControlPlaneNodes 从 K8s 读控制面节点名；集群不可达时返回错误，由调用方退化到库内顺序。
-func (c *controller) liveControlPlaneNodes(ctx context.Context, cluster *model.Cluster) ([]string, error) {
-	cs, err := c.clusters.GetClusterSetByName(ctx, cluster.Name)
-	if err != nil {
-		return nil, err
-	}
-	nodes, err := cs.Client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, node := range nodes.Items {
-		if isControlPlaneNode(node.Labels) {
-			names = append(names, node.Name)
-		}
-	}
-	return names, nil
-}
-
-func isControlPlaneNode(labels map[string]string) bool {
-	if labels == nil {
-		return false
-	}
-	if _, ok := labels["node-role.kubernetes.io/control-plane"]; ok {
-		return true
-	}
-	_, ok := labels["node-role.kubernetes.io/master"]
-	return ok
-}
-
 // readEtcdCertsFromNode 通过 SSH 在节点上读 CA 与客户端证书，并校验证书、私钥、CA 是否配套。
-func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBackupNodeCerts, error) {
+func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBackupCerts, error) {
 	var auth types.PlanNodeAuth
 	if err := auth.Unmarshal(node.Auth); err != nil {
 		return nil, fmt.Errorf("解析节点认证失败: %w", err)
@@ -205,7 +144,7 @@ func readEtcdCertsFromNode(ctx context.Context, node model.Node) (*types.EtcdBac
 	if err = checkClientCert(caPem, certPem, keyPem); err != nil {
 		return nil, fmt.Errorf("etcd 客户端证书不可用: %w", err)
 	}
-	return &types.EtcdBackupNodeCerts{
+	return &types.EtcdBackupCerts{
 		Node:     node.Ip,
 		Hostname: node.Name,
 		CAPath:   etcdCAHostFile,

@@ -22,25 +22,6 @@ import (
 	"strings"
 )
 
-// legacyDefaultBackupImages 是按旧默认镜像保存到历史计划里的镜像串。
-// 这些镜像只有 s5cmd，遇到 COS 新桶的 path-style 拒绝会失败，运行时统一换用新默认镜像。
-var legacyDefaultBackupImages = map[string]struct{}{
-	"crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.3": {},
-	"crpi-0ecikjs9ylb2hqyo.cn-hangzhou.personal.cr.aliyuncs.com/pixiu-public/pixiu-cli:v2.0.2-beta.4": {},
-}
-
-// resolveBackupImage 返回本次备份实际使用的镜像：空值或旧默认镜像兜底为新默认镜像，自定义镜像原样使用。
-func resolveBackupImage(image string) string {
-	image = strings.TrimSpace(image)
-	if image == "" {
-		return defaultBackupImage
-	}
-	if _, legacy := legacyDefaultBackupImages[image]; legacy {
-		return defaultBackupImage
-	}
-	return image
-}
-
 // rcloneProvider 把存储数据源的 provider 键映射为 rclone s3 provider 名。
 func rcloneProvider(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {

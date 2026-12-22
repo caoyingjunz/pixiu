@@ -66,9 +66,9 @@ type CreateEtcdBackupPlanRequest struct {
 // UpdateEtcdBackupPlanRequest 更新 etcd 备份计划的请求，字段与创建一致。
 type UpdateEtcdBackupPlanRequest = CreateEtcdBackupPlanRequest
 
-// EtcdBackupNodeCerts 是从控制面节点读到的 etcd 客户端证书。
+// EtcdBackupCerts 是从控制面节点读到的 etcd 客户端证书。
 // 创建页的「自动生成」用它回填 CA / 客户端证书 / 私钥，省去用户手工上传三个文件。
-type EtcdBackupNodeCerts struct {
+type EtcdBackupCerts struct {
 	Node     string `json:"node"`     // 证书读自哪台节点（IP）
 	Hostname string `json:"hostname"` // 节点主机名，便于前端提示
 	CAPath   string `json:"ca_path"`  // 三个文件在节点上的绝对路径

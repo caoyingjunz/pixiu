@@ -133,7 +133,7 @@ func (c *controller) savePlan(ctx context.Context, clusterId, planId int64, req 
 			return nil, err
 		}
 	}
-	return toPlan(p), nil
+	return planToType(p), nil
 }
 
 // ensureSingleEtcdPlan 每个集群仅支持一个 ETCD 备份计划，创建前在集群行锁事务内校验。
@@ -222,10 +222,18 @@ func (c *controller) enqueueBackup(ctx context.Context, clusterId, planId int64,
 			PlanId: plan.Id, SourceClusterId: clusterId, UserId: user.Id,
 			Name: newBackupRecordName(name, plan.Name, now), Trigger: trigger, Status: model.BackupStatusInProgress, StartedAt: &now,
 			StorageDatasourceId: plan.StorageDatasourceId, StorageBucket: plan.StorageBucket,
-			ObjectKey:    fmt.Sprintf("%s/%s-%d.db", firstNonEmpty(plan.Prefix, defaultBackupPrefix(cluster)), now.Format("20060102-150405.000000000"), clusterId),
 			ExternalName: fmt.Sprintf("etcd-%d-%d", clusterId, now.UnixNano()),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		// 对象路径依赖全局唯一的 record.Id，创建拿到主键后在同一事务内回填。
+		objectKey := backupObjectKey(firstNonEmpty(plan.Prefix, defaultBackupPrefix(cluster)), now, record.Id)
+		if err = dao.EtcdRecord().UpdateInternal(ctx, record.Id, map[string]interface{}{"object_key": objectKey}); err != nil {
+			return err
+		}
+		record.ObjectKey = objectKey
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -236,16 +244,10 @@ func (c *controller) enqueueBackup(ctx context.Context, clusterId, planId int64,
 
 func (c *controller) finishBackup(ctx context.Context, record *model.Backup, result *backupJobResult, runErr error) bool {
 	now := time.Now()
-	status, message := model.BackupStatusCompleted, ""
-	updates := map[string]interface{}{"completed_at": now}
+	status, message, updates := finishBackupUpdates(result, runErr, now)
 	if runErr != nil {
-		status, message = model.BackupStatusFailed, clipText(runErr.Error(), 2000)
 		klog.Errorf("etcd backup %d failed: %s", record.Id, message)
-	} else {
-		updates["size_bytes"] = result.Size
-		updates["revision"] = result.Revision
 	}
-	updates["status"], updates["error_message"] = status, message
 	err := c.factory.Transaction(ctx, func(tx db.ShareDaoFactory) error {
 		if err := tx.Backup().EtcdRecord().Finish(ctx, record.Id, updates); err != nil {
 			return err
@@ -294,7 +296,7 @@ func (c *controller) getAuthorizedCluster(ctx context.Context, clusterId int64) 
 	return cluster, nil
 }
 
-func toPlan(object *model.BackupPlan) *types.EtcdBackupPlan {
+func planToType(object *model.BackupPlan) *types.EtcdBackupPlan {
 	return &types.EtcdBackupPlan{
 		PixiuMeta:           types.PixiuMeta{Id: object.Id, ResourceVersion: object.ResourceVersion},
 		TimeMeta:            types.TimeMeta{GmtCreate: object.GmtCreate, GmtModified: object.GmtModified},
@@ -317,7 +319,7 @@ func toPlan(object *model.BackupPlan) *types.EtcdBackupPlan {
 	}
 }
 
-func toRecord(object *model.Backup) *types.EtcdBackupRecord {
+func recordToType(object *model.Backup) *types.EtcdBackupRecord {
 	return &types.EtcdBackupRecord{
 		PixiuMeta:    types.PixiuMeta{Id: object.Id, ResourceVersion: object.ResourceVersion},
 		TimeMeta:     types.TimeMeta{GmtCreate: object.GmtCreate, GmtModified: object.GmtModified},
@@ -326,7 +328,7 @@ func toRecord(object *model.Backup) *types.EtcdBackupRecord {
 		Name:         object.Name,
 		Trigger:      object.Trigger,
 		Status:       object.Status,
-		ObjectKey:    object.ObjectKey,
+		ObjectKey:    recordObjectKey(object),
 		SizeBytes:    object.SizeBytes,
 		SHA256:       object.SHA256,
 		Revision:     object.Revision,
@@ -336,6 +338,36 @@ func toRecord(object *model.Backup) *types.EtcdBackupRecord {
 		FinishedAt:   object.CompletedAt,
 		ErrorMessage: object.ErrorMessage,
 	}
+}
+
+// finishBackupUpdates 构造备份结束时的落库字段；失败时清空 object_key，
+// 保证「只有成功才有存储路径」，删除失败记录时也无需清理对象存储。
+func finishBackupUpdates(result *backupJobResult, runErr error, now time.Time) (model.BackupStatus, string, map[string]interface{}) {
+	status, message := model.BackupStatusCompleted, ""
+	updates := map[string]interface{}{"completed_at": now}
+	if runErr != nil {
+		status, message = model.BackupStatusFailed, clipText(runErr.Error(), 2000)
+		updates["object_key"] = ""
+	} else {
+		updates["size_bytes"] = result.Size
+		updates["revision"] = result.Revision
+	}
+	updates["status"], updates["error_message"] = status, message
+	return status, message, updates
+}
+
+// backupObjectKey 生成备份快照的对象存储路径：prefix/etcd-YYYYMMDD-<recordId>.db。
+// recordId 全局唯一，保证同桶同前缀下多次备份不会撞名覆盖；日期只到天，路径尽量短。
+func backupObjectKey(prefix string, now time.Time, recordId int64) string {
+	return fmt.Sprintf("%s/etcd-%s-%d.db", prefix, now.Format("20060102"), recordId)
+}
+
+// recordObjectKey 仅成功完成的记录对外暴露存储路径，进行中/失败/新建均返回空。
+func recordObjectKey(object *model.Backup) string {
+	if object.Status != model.BackupStatusCompleted {
+		return ""
+	}
+	return object.ObjectKey
 }
 
 // newBackupRecordName 生成可读的备份记录名：计划名 + 触发时间。

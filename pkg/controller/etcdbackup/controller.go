@@ -62,11 +62,13 @@ type Interface interface {
 	ListBackups(ctx context.Context, clusterId, planId int64) ([]types.EtcdBackupRecord, error)
 	// DeleteBackup 删除备份记录及其在对象存储中的快照
 	DeleteBackup(ctx context.Context, clusterId, recordId int64) error
+
 	// DownloadBackup 生成备份快照的下载链接
 	DownloadBackup(ctx context.Context, clusterId, recordId int64) (*types.StoragePresignedObject, error)
 
 	// GetCerts 从控制面节点读取 etcd 客户端证书，供创建页「自动生成」回填
-	GetCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupNodeCerts, error)
+	GetCerts(ctx context.Context, clusterId int64) (*types.EtcdBackupCerts, error)
+
 	// EvaluateOnce 扫描启用中的计划，触发到期备份并回收僵死记录
 	EvaluateOnce(ctx context.Context) error
 }
@@ -92,7 +94,7 @@ func (c *controller) ListPlans(ctx context.Context, clusterId int64) ([]types.Et
 	}
 	out := make([]types.EtcdBackupPlan, 0, len(objects))
 	for i := range objects {
-		out = append(out, *toPlan(&objects[i]))
+		out = append(out, *planToType(&objects[i]))
 	}
 	return out, nil
 }
@@ -105,7 +107,7 @@ func (c *controller) GetPlan(ctx context.Context, clusterId, planId int64) (*typ
 	if err != nil {
 		return nil, err
 	}
-	return toPlan(object), nil
+	return planToType(object), nil
 }
 
 func (c *controller) CreatePlan(ctx context.Context, clusterId int64, req *types.CreateEtcdBackupPlanRequest) (*types.EtcdBackupPlan, error) {
@@ -143,7 +145,7 @@ func (c *controller) CreateBackup(ctx context.Context, clusterId int64, req *typ
 	if err != nil {
 		return nil, err
 	}
-	return toRecord(record), nil
+	return recordToType(record), nil
 }
 
 func (c *controller) ListBackups(ctx context.Context, clusterId, planId int64) ([]types.EtcdBackupRecord, error) {
@@ -156,7 +158,7 @@ func (c *controller) ListBackups(ctx context.Context, clusterId, planId int64) (
 	}
 	out := make([]types.EtcdBackupRecord, len(records))
 	for i := range records {
-		out[i] = *toRecord(&records[i])
+		out[i] = *recordToType(&records[i])
 	}
 	return out, nil
 }
