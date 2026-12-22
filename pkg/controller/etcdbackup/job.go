@@ -265,6 +265,10 @@ func (c *controller) waitBackupPod(ctx context.Context, cs client.ClusterSet, re
 				if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
 					return &pod, nil
 				}
+				// Pod 处于不可恢复的等待/调度错误时立即失败，避免干等到超时。
+				if reason := podWaitingFailure(&pod); reason != "" {
+					return nil, fmt.Errorf("%s", reason)
+				}
 			}
 		}
 		if time.Now().After(deadline) {
@@ -276,6 +280,41 @@ func (c *controller) waitBackupPod(ctx context.Context, cs client.ClusterSet, re
 		case <-time.After(backupPollInterval):
 		}
 	}
+}
+
+// podWaitingFailure 识别 Pod 不可恢复的等待/调度错误并返回可读原因，无则返回空串。
+// ContainerCreating 等正常等待阶段返回空串，继续轮询。
+func podWaitingFailure(pod *corev1.Pod) string {
+	for _, status := range pod.Status.ContainerStatuses {
+		if status.State.Waiting == nil {
+			continue
+		}
+		reason := status.State.Waiting.Reason
+		prefix := ""
+		switch reason {
+		case "ErrImagePull", "ImagePullBackOff", "InvalidImageName":
+			prefix = "镜像拉取失败"
+		case "CreateContainerConfigError", "CreateContainerError":
+			prefix = "容器启动失败"
+		default:
+			continue
+		}
+		message := strings.TrimSpace(status.State.Waiting.Message)
+		if message != "" {
+			return fmt.Sprintf("%s：%s（%s）", prefix, reason, message)
+		}
+		return fmt.Sprintf("%s：%s", prefix, reason)
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse && cond.Reason == corev1.PodReasonUnschedulable {
+			message := strings.TrimSpace(cond.Message)
+			if message != "" {
+				return fmt.Sprintf("Pod 无法调度：%s", message)
+			}
+			return "Pod 无法调度"
+		}
+	}
+	return ""
 }
 
 type backupJobResult struct {

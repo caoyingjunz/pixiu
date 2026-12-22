@@ -36,7 +36,8 @@ import (
 const (
 	defaultRetention = 7
 	// staleRunningTimeout 超过该时长仍未结束的备份视为异常退出，允许重新发起。
-	staleRunningTimeout = 2 * time.Hour
+	// 等待协程正常 31 分钟超时（backupJobDeadline + 1 分钟），超过 35 分钟仍 InProgress 说明进程重启丢失了等待协程。
+	staleRunningTimeout = backupJobDeadline + 5*time.Minute
 )
 
 type Getter interface {
