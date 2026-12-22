@@ -29,6 +29,8 @@ import (
 type BackupInterface interface {
 	Plan() BackupPlanInterface
 	Record() BackupRecordInterface
+	EtcdPlan() EtcdPlanInterface
+	EtcdRecord() EtcdRecordInterface
 	Restore() RestoreTaskInterface
 	RestoreRecord() RestoreRecordInterface
 }
@@ -66,21 +68,36 @@ type RestoreRecordInterface interface {
 }
 
 type backup struct{ db *gorm.DB }
-type backupPlan struct{ db *gorm.DB }
-type backupRecord struct{ db *gorm.DB }
+
 type restoreTask struct{ db *gorm.DB }
 type restoreRecord struct{ db *gorm.DB }
 
-func newBackup(db *gorm.DB) BackupInterface     { return &backup{db: db} }
-func (b *backup) Plan() BackupPlanInterface     { return &backupPlan{db: b.db} }
-func (b *backup) Record() BackupRecordInterface { return &backupRecord{db: b.db} }
+func newBackup(db *gorm.DB) BackupInterface { return &backup{db: db} }
+func (b *backup) Plan() BackupPlanInterface {
+	return &backupPlan{db: b.db, kind: model.BackupKindVelero}
+}
+func (b *backup) Record() BackupRecordInterface {
+	return &backupRecord{db: b.db, kind: model.BackupKindVelero}
+}
+func (b *backup) EtcdPlan() EtcdPlanInterface {
+	return &etcdPlan{backupPlan: backupPlan{db: b.db, kind: model.BackupKindEtcd}}
+}
+func (b *backup) EtcdRecord() EtcdRecordInterface {
+	return &etcdRecord{backupRecord: backupRecord{db: b.db, kind: model.BackupKindEtcd}}
+}
 func (b *backup) Restore() RestoreTaskInterface { return &restoreTask{db: b.db} }
 func (b *backup) RestoreRecord() RestoreRecordInterface {
 	return &restoreRecord{db: b.db}
 }
 
+type backupPlan struct {
+	db   *gorm.DB
+	kind string
+}
+
 func (b *backupPlan) Create(ctx context.Context, o *model.BackupPlan) (*model.BackupPlan, error) {
 	now := time.Now()
+	o.Kind = b.kind
 	o.GmtCreate = now
 	o.GmtModified = now
 	if err := b.db.WithContext(ctx).Create(o).Error; err != nil {
@@ -88,9 +105,10 @@ func (b *backupPlan) Create(ctx context.Context, o *model.BackupPlan) (*model.Ba
 	}
 	return o, nil
 }
+
 func (b *backupPlan) Get(ctx context.Context, id int64) (*model.BackupPlan, error) {
 	var o model.BackupPlan
-	err := b.db.WithContext(ctx).First(&o, id).Error
+	err := b.db.WithContext(ctx).Where("kind = ?", b.kind).First(&o, id).Error
 	if utilerrors.IsRecordNotFound(err) {
 		return nil, nil
 	}
@@ -99,9 +117,67 @@ func (b *backupPlan) Get(ctx context.Context, id int64) (*model.BackupPlan, erro
 	}
 	return &o, nil
 }
+
+func (b *backupPlan) UpdateInternal(ctx context.Context, id int64, updates map[string]interface{}) error {
+	updates["gmt_modified"] = time.Now()
+	updates["resource_version"] = gorm.Expr("resource_version + 1")
+	return b.db.WithContext(ctx).Model(&model.BackupPlan{}).
+		Where("id = ? AND kind = ?", id, b.kind).Updates(updates).Error
+}
+
+func (b *backupPlan) Delete(ctx context.Context, id int64) error {
+	r := b.db.WithContext(ctx).Where("kind = ?", b.kind).Delete(&model.BackupPlan{}, id)
+	if r.Error != nil {
+		return r.Error
+	}
+	if r.RowsAffected == 0 {
+		return utilerrors.ErrRecordNotFound
+	}
+	return nil
+}
+
+type backupRecord struct {
+	db   *gorm.DB
+	kind string
+}
+
+func (b *backupRecord) Create(ctx context.Context, o *model.Backup) (*model.Backup, error) {
+	now := time.Now()
+	o.Kind = b.kind
+	o.GmtCreate = now
+	o.GmtModified = now
+	if err := b.db.WithContext(ctx).Create(o).Error; err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+func (b *backupRecord) Get(ctx context.Context, id int64) (*model.Backup, error) {
+	var o model.Backup
+	err := b.db.WithContext(ctx).Where("kind = ?", b.kind).First(&o, id).Error
+	if utilerrors.IsRecordNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+func (b *backupRecord) UpdateInternal(ctx context.Context, id int64, updates map[string]interface{}) error {
+	updates["gmt_modified"] = time.Now()
+	updates["resource_version"] = gorm.Expr("resource_version + 1")
+	return b.db.WithContext(ctx).Model(&model.Backup{}).
+		Where("id = ? AND kind = ?", id, b.kind).Updates(updates).Error
+}
+
+func (b *backupRecord) Delete(ctx context.Context, id int64) error {
+	return b.db.WithContext(ctx).Where("kind = ?", b.kind).Delete(&model.Backup{}, id).Error
+}
+
 func (b *backupPlan) List(ctx context.Context, opts ...Options) ([]model.BackupPlan, error) {
 	var o []model.BackupPlan
-	tx := b.db.WithContext(ctx)
+	tx := b.db.WithContext(ctx).Where("kind = ?", b.kind)
 	for _, opt := range opts {
 		tx = opt(tx)
 	}
@@ -110,17 +186,9 @@ func (b *backupPlan) List(ctx context.Context, opts ...Options) ([]model.BackupP
 func (b *backupPlan) Update(ctx context.Context, id, version int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	updates["resource_version"] = version + 1
-	r := b.db.WithContext(ctx).Model(&model.BackupPlan{}).Where("id = ? and resource_version = ?", id, version).Updates(updates)
-	if r.Error != nil {
-		return r.Error
-	}
-	if r.RowsAffected == 0 {
-		return utilerrors.ErrRecordNotFound
-	}
-	return nil
-}
-func (b *backupPlan) Delete(ctx context.Context, id int64) error {
-	r := b.db.WithContext(ctx).Delete(&model.BackupPlan{}, id)
+	r := b.db.WithContext(ctx).Model(&model.BackupPlan{}).
+		Where("id = ? and resource_version = ? and kind = ?", id, version, b.kind).
+		Updates(updates)
 	if r.Error != nil {
 		return r.Error
 	}
@@ -130,40 +198,13 @@ func (b *backupPlan) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (b *backupRecord) Create(ctx context.Context, o *model.Backup) (*model.Backup, error) {
-	now := time.Now()
-	o.GmtCreate = now
-	o.GmtModified = now
-	if err := b.db.WithContext(ctx).Create(o).Error; err != nil {
-		return nil, err
-	}
-	return o, nil
-}
-func (b *backupRecord) Get(ctx context.Context, id int64) (*model.Backup, error) {
-	var o model.Backup
-	err := b.db.WithContext(ctx).First(&o, id).Error
-	if utilerrors.IsRecordNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &o, nil
-}
 func (b *backupRecord) List(ctx context.Context, opts ...Options) ([]model.Backup, error) {
 	var o []model.Backup
-	tx := b.db.WithContext(ctx)
+	tx := b.db.WithContext(ctx).Where("kind = ?", b.kind)
 	for _, opt := range opts {
 		tx = opt(tx)
 	}
 	return o, tx.Find(&o).Error
-}
-func (b *backupRecord) UpdateInternal(ctx context.Context, id int64, updates map[string]interface{}) error {
-	updates["gmt_modified"] = time.Now()
-	return b.db.WithContext(ctx).Model(&model.Backup{}).Where("id = ?", id).Updates(updates).Error
-}
-func (b *backupRecord) Delete(ctx context.Context, id int64) error {
-	return b.db.WithContext(ctx).Delete(&model.Backup{}, id).Error
 }
 
 func (b *restoreTask) Create(ctx context.Context, o *model.RestoreTask) (*model.RestoreTask, error) {

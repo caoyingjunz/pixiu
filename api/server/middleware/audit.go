@@ -109,7 +109,8 @@ func shouldSampleAuditBody(c *gin.Context) bool {
 	return strings.HasPrefix(path, "/pixiu/proxy/") ||
 		strings.HasPrefix(path, "/pixiu/external/") ||
 		strings.HasPrefix(path, "/pixiu/extension/redis/") ||
-		strings.HasPrefix(path, "/pixiu/backup")
+		strings.HasPrefix(path, "/pixiu/backup") ||
+		strings.Contains(path, "/etcd-backup/")
 }
 
 func buildAuditRecord(c *gin.Context, startTime time.Time, proxySample []byte, datasourceID int64, backupHint backupAuditHint) *model.Audit {
@@ -146,7 +147,7 @@ func buildAuditRecord(c *gin.Context, startTime time.Time, proxySample []byte, d
 		Cluster:           proxy.Cluster,
 		ResourceName:      proxy.Name,
 		ResourceNamespace: proxy.Namespace,
-		ResourceId:        parseIntParam(c, "datasourceId", "clusterId", "planId", "backupId", "restoreId"),
+		ResourceId:        parseIntParam(c, "planId", "recordId", "backupId", "restoreId", "datasourceId", "clusterId"),
 	}
 	upstream := extractProxyUpstreamPath(c.Request.URL.Path)
 	switch objectType {
@@ -218,14 +219,26 @@ func parseIntParam(c *gin.Context, keys ...string) int64 {
 }
 
 func shouldAudit(c *gin.Context) bool {
-	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodOptions || c.Request.Method == http.MethodHead {
-		return false
-	}
 	path := c.Request.URL.Path
 	if !strings.HasPrefix(path, "/pixiu") {
 		return false
 	}
+	switch c.Request.Method {
+	case http.MethodOptions, http.MethodHead:
+		return false
+	case http.MethodGet:
+		// 下载快照是敏感动作，需要留痕；其余 GET 不入审计。
+		if !isEtcdBackupDownloadPath(path) {
+			return false
+		}
+	}
 	return !isAuditNoise(path, c.FullPath())
+}
+
+func isEtcdBackupDownloadPath(path string) bool {
+	return strings.Contains(path, "/etcd-backup/") &&
+		strings.Contains(path, "/backups/") &&
+		strings.HasSuffix(path, "/download")
 }
 
 func detectObjectType(c *gin.Context) model.ObjectType {

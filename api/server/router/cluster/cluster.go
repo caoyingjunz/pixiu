@@ -122,4 +122,6 @@ func (cr *clusterRouter) initRoutes(ginEngine *gin.Engine) {
 		},
 	}
 	expansionGroup.Register(ginEngine.Group("/pixiu/clusters"), cr.c.APIResource())
+
+	cr.initEtcdBackupRoutes(ginEngine)
 }

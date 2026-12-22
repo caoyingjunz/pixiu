@@ -235,6 +235,7 @@ func (o *Options) Complete(cmd *cobra.Command) error {
 		jobmanager.NewAgentSyncer(o.Factory),
 		jobmanager.NewTunnelSyncer(o.Factory),
 		jobmanager.NewCronHpaEvaluator(o.Controller.Extension().Autoscaling()),
+		jobmanager.NewEtcdBackupEvaluator(o.Controller.EtcdBackup()),
 		o.AlertEvaluator,
 		jobmanager.NewInspectionTaskJob(o.Factory, scenario.NewInspectionRunner(o.Controller.Aiops().Agent(), o.Factory).RunTask),
 	}
