@@ -67,8 +67,6 @@ func Catalog() []Definition {
 		// 该分组不新增后端控制面与 API，仅注册菜单目录供角色授权与侧栏展示。
 		{Code: "devops", Title: "DevOps", Path: "/devops", Kind: KindDirectory},
 		{Code: "devops.cicd", ParentCode: "devops", Title: "CI/CD 流水线", Path: "/devops/cicd", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.pipelines", ParentCode: "devops", Title: "Pipelines", Path: "/devops/pipelines", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.pipelineruns", ParentCode: "devops", Title: "PipelineRuns", Path: "/devops/pipelineruns", Kind: KindMenu, AdminOnly: true},
 		{Code: "devops.pipelineresources", ParentCode: "devops", Title: "PipelineResources", Path: "/devops/pipelineresources", Kind: KindMenu, AdminOnly: true},
 		{Code: "devops.tasks", ParentCode: "devops", Title: "Tasks", Path: "/devops/tasks", Kind: KindMenu, AdminOnly: true},
 		{Code: "devops.clustertasks", ParentCode: "devops", Title: "ClusterTasks", Path: "/devops/clustertasks", Kind: KindMenu, AdminOnly: true},
