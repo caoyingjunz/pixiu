@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
+	devopsctrl "github.com/caoyingjunz/pixiu/pkg/controller/devops"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
@@ -115,6 +117,11 @@ func (c *controller) execute(ctx context.Context, rec *model.AppstoreInstall) {
 	case model.InstallOpUninstall:
 		execErr = c.doUninstall(ctx, rec, sink)
 		if execErr == nil {
+			if strings.EqualFold(rec.ChartName, devopsctrl.TektonChartName) {
+				if err := devopsctrl.RecordUninstall(ctx, c.factory, rec.Cluster, rec.Namespace); err != nil {
+					klog.Errorf("failed to record devops uninstall for install(%d): %v", rec.Id, err)
+				}
+			}
 			// 卸载成功：记录已被删除，无需回写
 			sink.Printf("操作完成")
 			return
@@ -148,6 +155,11 @@ func (c *controller) execute(ctx context.Context, rec *model.AppstoreInstall) {
 	if op == model.InstallOpInstall {
 		if err := c.factory.Chart().IncrementInstallCount(ctx, rec.ChartId); err != nil {
 			klog.Errorf("failed to increment install count for chart(%d): %v", rec.ChartId, err)
+		}
+		if strings.EqualFold(rec.ChartName, devopsctrl.TektonChartName) {
+			if err := devopsctrl.RecordInstall(ctx, c.factory, rec.Cluster, rec.Namespace); err != nil {
+				klog.Errorf("failed to record devops install for install(%d): %v", rec.Id, err)
+			}
 		}
 	}
 	sink.Printf("操作完成")

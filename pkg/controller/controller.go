@@ -30,6 +30,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/cluster"
 	"github.com/caoyingjunz/pixiu/pkg/controller/clusterexpand"
 	"github.com/caoyingjunz/pixiu/pkg/controller/datasource"
+	"github.com/caoyingjunz/pixiu/pkg/controller/devops"
 	"github.com/caoyingjunz/pixiu/pkg/controller/distribution"
 	"github.com/caoyingjunz/pixiu/pkg/controller/email"
 	"github.com/caoyingjunz/pixiu/pkg/controller/etcdbackup"
@@ -70,6 +71,7 @@ type PixiuInterface interface {
 	clusterexpand.Getter
 	etcdbackup.Getter
 	upgrade.Getter
+	devops.Getter
 }
 
 type pixiu struct {
@@ -126,6 +128,7 @@ func (p *pixiu) Appstore() apps.Interface {
 func (p *pixiu) Upgrade() upgrade.Interface {
 	return upgrade.New(p.factory.Upgrade())
 }
+func (p *pixiu) Devops() devops.Interface { return devops.New(p.factory) }
 func (p *pixiu) Extension() extensioncontroller.Interface {
 	return p.extension
 }
