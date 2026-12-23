@@ -21,6 +21,7 @@ import (
 
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/kube"
 	"k8s.io/klog/v2"
 
 	"github.com/caoyingjunz/pixiu/pkg/client"
@@ -67,7 +68,19 @@ func (h *Helm) Release(cluster, namespace string) ReleaseInterface {
 		"secrets",
 		klog.Infof,
 	)
+	applyKubeClientNamespace(actionConfig, initNamespace)
 	return NewReleases(actionConfig, settings)
+}
+
+// applyKubeClientNamespace 把 release 命名空间显式绑定到 Helm 的 kube.Client。
+// Helm 渲染后下发资源时，模板中未显式声明 metadata.namespace 的资源会落到
+// kube.Client 的默认命名空间；该默认值来自 ToRawKubeConfigLoader（pixiu 的自定义
+// getter 走本机默认 kubeconfig，恒为 default），导致安装到非 default 命名空间的
+// 资源实际被创建到 default。显式设置 Namespace 可绕过该回退。
+func applyKubeClientNamespace(actionConfig *action.Configuration, namespace string) {
+	if kc, ok := actionConfig.KubeClient.(*kube.Client); ok && namespace != "" {
+		kc.Namespace = namespace
+	}
 }
 
 func NewHelm(factory db.ShareDaoFactory) Interface {
