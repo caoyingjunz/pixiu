@@ -20,8 +20,10 @@ package devops
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
@@ -29,6 +31,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
 // TektonChartName 应用商店中 Tekton Operator chart 名称；安装成功自动记录 DevOps 安装集群。
@@ -43,6 +46,13 @@ type Interface interface {
 	GetConfig(ctx context.Context) (*types.DevopsConfig, error)
 	// UpdateConfig 手动更新 DevOps 配置（root/admin）。
 	UpdateConfig(ctx context.Context, req *types.UpdateDevopsConfigRequest) (*types.DevopsConfig, error)
+
+	// 视图 CRUD（语义对齐 Jenkins View：对流水线做分类分组展示）。
+	CreateView(ctx context.Context, req *types.CreateDevopsViewRequest) (*types.DevopsView, error)
+	UpdateView(ctx context.Context, id int64, req *types.UpdateDevopsViewRequest) (*types.DevopsView, error)
+	DeleteView(ctx context.Context, id int64) error
+	GetView(ctx context.Context, id int64) (*types.DevopsView, error)
+	ListViews(ctx context.Context, opts types.ListOptions) (*types.ListDevopsViewsResult, error)
 }
 
 type controller struct {
@@ -161,4 +171,247 @@ func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster, n
 	}
 	object.Enabled = false
 	return factory.Devops().Upsert(ctx, object)
+}
+
+// 支持的 DevOps 视图类型（对齐 Jenkins View 的列表/流水线/看板视图）。
+var allowedViewTypes = map[string]struct{}{
+	"list":      {},
+	"pipeline":  {},
+	"dashboard": {},
+}
+
+func marshalViewPipelines(pipelines []string) (string, error) {
+	if len(pipelines) == 0 {
+		return "[]", nil
+	}
+	data, err := json.Marshal(pipelines)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func unmarshalViewPipelines(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var pipelines []string
+	if err := json.Unmarshal([]byte(raw), &pipelines); err != nil {
+		return []string{}
+	}
+	if pipelines == nil {
+		return []string{}
+	}
+	return pipelines
+}
+
+func convertView(object *model.DevopsView) *types.DevopsView {
+	if object == nil {
+		return nil
+	}
+	return &types.DevopsView{
+		Id:              object.Id,
+		Name:            object.Name,
+		Description:     object.Description,
+		ViewType:        object.ViewType,
+		Cluster:         object.Cluster,
+		Namespace:       object.Namespace,
+		Pipelines:       unmarshalViewPipelines(object.Pipelines),
+		Pattern:         object.Pattern,
+		IsDefault:       object.IsDefault,
+		ResourceVersion: object.ResourceVersion,
+		GmtCreate:       object.GmtCreate.Format("2006-01-02 15:04:05"),
+		GmtModified:     object.GmtModified.Format("2006-01-02 15:04:05"),
+	}
+}
+
+func validateViewFields(name, viewType, pattern string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf("view name is required")
+	}
+	if viewType == "" {
+		viewType = "list"
+	}
+	if _, ok := allowedViewTypes[viewType]; !ok {
+		return fmt.Errorf("unsupported view type %q", viewType)
+	}
+	if strings.TrimSpace(pattern) != "" {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("invalid view pattern: %v", err)
+		}
+	}
+	return nil
+}
+
+func (c *controller) validateViewCluster(ctx context.Context, cluster string) error {
+	if strings.TrimSpace(cluster) == "" {
+		return nil
+	}
+	return c.validateCluster(ctx, cluster)
+}
+
+func (c *controller) CreateView(ctx context.Context, req *types.CreateDevopsViewRequest) (*types.DevopsView, error) {
+	if err := controllerutil.CheckAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if req == nil {
+		return nil, apierrors.NewError(fmt.Errorf("empty devops view request"), http.StatusBadRequest)
+	}
+	name := strings.TrimSpace(req.Name)
+	viewType := strings.TrimSpace(req.ViewType)
+	if viewType == "" {
+		viewType = "list"
+	}
+	pattern := strings.TrimSpace(req.Pattern)
+	if err := validateViewFields(name, viewType, pattern); err != nil {
+		return nil, apierrors.NewError(err, http.StatusBadRequest)
+	}
+	if err := c.validateViewCluster(ctx, req.Cluster); err != nil {
+		return nil, err
+	}
+
+	existing, err := c.factory.Devops().View().List(ctx, db.WithName(name))
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	if len(existing) > 0 {
+		return nil, apierrors.NewError(fmt.Errorf("devops view %s already exists", name), http.StatusConflict)
+	}
+
+	pipelines, err := marshalViewPipelines(req.Pipelines)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	object := &model.DevopsView{
+		Name:        name,
+		Description: strings.TrimSpace(req.Description),
+		ViewType:    viewType,
+		Cluster:     strings.TrimSpace(req.Cluster),
+		Namespace:   strings.TrimSpace(req.Namespace),
+		Pipelines:   pipelines,
+		Pattern:     pattern,
+		IsDefault:   req.IsDefault,
+	}
+	if req.IsDefault {
+		if err := c.factory.Devops().View().ClearDefault(ctx, 0); err != nil {
+			return nil, apierrors.ErrServerInternal
+		}
+	}
+	created, err := c.factory.Devops().View().Create(ctx, object)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	return convertView(created), nil
+}
+
+func (c *controller) UpdateView(ctx context.Context, id int64, req *types.UpdateDevopsViewRequest) (*types.DevopsView, error) {
+	if err := controllerutil.CheckAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if req == nil {
+		return nil, apierrors.NewError(fmt.Errorf("empty devops view request"), http.StatusBadRequest)
+	}
+	current, err := c.factory.Devops().View().Get(ctx, id)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	if current == nil {
+		return nil, apierrors.NewError(fmt.Errorf("devops view not found"), http.StatusNotFound)
+	}
+	name := strings.TrimSpace(req.Name)
+	viewType := strings.TrimSpace(req.ViewType)
+	if viewType == "" {
+		viewType = current.ViewType
+	}
+	pattern := strings.TrimSpace(req.Pattern)
+	if err := validateViewFields(name, viewType, pattern); err != nil {
+		return nil, apierrors.NewError(err, http.StatusBadRequest)
+	}
+	if err := c.validateViewCluster(ctx, req.Cluster); err != nil {
+		return nil, err
+	}
+	if name != current.Name {
+		duplicated, err := c.factory.Devops().View().List(ctx, db.WithName(name))
+		if err != nil {
+			return nil, apierrors.ErrServerInternal
+		}
+		if len(duplicated) > 0 {
+			return nil, apierrors.NewError(fmt.Errorf("devops view %s already exists", name), http.StatusConflict)
+		}
+	}
+
+	pipelines, err := marshalViewPipelines(req.Pipelines)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	version := current.ResourceVersion
+	if req.ResourceVersion > 0 {
+		version = req.ResourceVersion
+	}
+	updates := map[string]interface{}{
+		"name":        name,
+		"description": strings.TrimSpace(req.Description),
+		"view_type":   viewType,
+		"cluster":     strings.TrimSpace(req.Cluster),
+		"namespace":   strings.TrimSpace(req.Namespace),
+		"pipelines":   pipelines,
+		"pattern":     pattern,
+		"is_default":  req.IsDefault,
+	}
+	if req.IsDefault {
+		if err := c.factory.Devops().View().ClearDefault(ctx, id); err != nil {
+			return nil, apierrors.ErrServerInternal
+		}
+	}
+	if err := c.factory.Devops().View().Update(ctx, id, version, updates); err != nil {
+		if utilerrors.IsRecordNotFound(err) {
+			return nil, apierrors.NewError(fmt.Errorf("devops view not found"), http.StatusNotFound)
+		}
+		return nil, apierrors.ErrServerInternal
+	}
+	return c.GetView(ctx, id)
+}
+
+func (c *controller) DeleteView(ctx context.Context, id int64) error {
+	if err := controllerutil.CheckAdmin(ctx); err != nil {
+		return err
+	}
+	if err := c.factory.Devops().View().Delete(ctx, id); err != nil {
+		if utilerrors.IsRecordNotFound(err) {
+			return apierrors.NewError(fmt.Errorf("devops view not found"), http.StatusNotFound)
+		}
+		return apierrors.ErrServerInternal
+	}
+	return nil
+}
+
+func (c *controller) GetView(ctx context.Context, id int64) (*types.DevopsView, error) {
+	object, err := c.factory.Devops().View().Get(ctx, id)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	if object == nil {
+		return nil, apierrors.NewError(fmt.Errorf("devops view not found"), http.StatusNotFound)
+	}
+	return convertView(object), nil
+}
+
+func (c *controller) ListViews(ctx context.Context, opts types.ListOptions) (*types.ListDevopsViewsResult, error) {
+	opts.SetDefaultPageOption()
+	filterOpts := []db.Options{db.WithNameLike(opts.NameSelector)}
+	total, err := c.factory.Devops().View().Count(ctx, filterOpts...)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	offset := (opts.Page - 1) * opts.Limit
+	listOpts := append(filterOpts, db.WithOffset(offset), db.WithLimit(opts.Limit))
+	objects, err := c.factory.Devops().View().List(ctx, listOpts...)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	items := make([]types.DevopsView, 0, len(objects))
+	for i := range objects {
+		items = append(items, *convertView(&objects[i]))
+	}
+	return &types.ListDevopsViewsResult{Items: items, Total: total}, nil
 }

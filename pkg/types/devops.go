@@ -30,3 +30,50 @@ type UpdateDevopsConfigRequest struct {
 	Cluster   string `json:"cluster"`
 	Namespace string `json:"namespace"`
 }
+
+// DevopsView DevOps 视图（语义对齐 Jenkins View）。
+type DevopsView struct {
+	Id              int64    `json:"id"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	ViewType        string   `json:"view_type"`
+	Cluster         string   `json:"cluster"`
+	Namespace       string   `json:"namespace"`
+	Pipelines       []string `json:"pipelines"`
+	Pattern         string   `json:"pattern"`
+	IsDefault       bool     `json:"is_default"`
+	ResourceVersion int64    `json:"resource_version"`
+	GmtCreate       string   `json:"gmt_create"`
+	GmtModified     string   `json:"gmt_modified"`
+}
+
+// CreateDevopsViewRequest 创建 DevOps 视图请求。
+type CreateDevopsViewRequest struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	ViewType    string   `json:"view_type"`
+	Cluster     string   `json:"cluster"`
+	Namespace   string   `json:"namespace"`
+	Pipelines   []string `json:"pipelines"`
+	Pattern     string   `json:"pattern"`
+	IsDefault   bool     `json:"is_default"`
+}
+
+// UpdateDevopsViewRequest 更新 DevOps 视图请求。
+type UpdateDevopsViewRequest struct {
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	ViewType        string   `json:"view_type"`
+	Cluster         string   `json:"cluster"`
+	Namespace       string   `json:"namespace"`
+	Pipelines       []string `json:"pipelines"`
+	Pattern         string   `json:"pattern"`
+	IsDefault       bool     `json:"is_default"`
+	ResourceVersion int64    `json:"resource_version"`
+}
+
+// ListDevopsViewsResult DevOps 视图分页列表。
+type ListDevopsViewsResult struct {
+	Items []DevopsView `json:"items"`
+	Total int64        `json:"total"`
+}

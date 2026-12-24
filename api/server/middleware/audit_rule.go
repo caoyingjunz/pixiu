@@ -91,7 +91,10 @@ var auditRules = map[string]auditRule{
 	"PUT /pixiu/apps/clusters/:cluster/namespaces/:namespace/releases/:name":    {Kind: "Release"},
 	"DELETE /pixiu/apps/clusters/:cluster/namespaces/:namespace/releases/:name": {Kind: "Release"},
 
-	"PUT /pixiu/devops/config": {Kind: "DevopsConfig"},
+	"PUT /pixiu/devops/config":           {Kind: "DevopsConfig"},
+	"POST /pixiu/devops/views":           {Kind: "DevopsView"},
+	"PUT /pixiu/devops/views/:viewId":    {Kind: "DevopsView"},
+	"DELETE /pixiu/devops/views/:viewId": {Kind: "DevopsView"},
 }
 
 // k8sAuditReviewPath 匹配 K8s 鉴权自检接口（SelfSubjectAccessReview 等），此类请求不记审计。
