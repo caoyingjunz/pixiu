@@ -16,64 +16,29 @@ limitations under the License.
 
 package types
 
-// DevopsConfig DevOps 启用配置（全局单例）：记录 Tekton 安装所在集群与命名空间。
-type DevopsConfig struct {
-	Enabled   bool   `json:"enabled"`
-	Cluster   string `json:"cluster"`
-	Namespace string `json:"namespace"`
+// DevopsCluster DevOps 集群登记：记录安装 Tekton 的集群与命名空间。
+type DevopsCluster struct {
+	Id           int64    `json:"id"`
+	Cluster      string   `json:"cluster"`
+	Namespace    string   `json:"namespace"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	RunNodes     []string `json:"run_nodes"`
+	RunNamespace string   `json:"run_namespace"`
+	GmtCreate    string   `json:"gmt_create"`
 }
 
-// UpdateDevopsConfigRequest 更新 DevOps 启用配置请求。
-// cluster / namespace 为空时沿用当前持久化值（用于仅切换 enabled）。
-type UpdateDevopsConfigRequest struct {
-	Enabled   bool   `json:"enabled"`
-	Cluster   string `json:"cluster"`
-	Namespace string `json:"namespace"`
+// ListDevopsClustersResult DevOps 集群登记列表。
+type ListDevopsClustersResult struct {
+	Items []DevopsCluster `json:"items"`
 }
 
-// DevopsView DevOps 视图（语义对齐 Jenkins View）。
-type DevopsView struct {
-	Id              int64    `json:"id"`
-	Name            string   `json:"name"`
-	Description     string   `json:"description"`
-	ViewType        string   `json:"view_type"`
-	Cluster         string   `json:"cluster"`
-	Namespace       string   `json:"namespace"`
-	Pipelines       []string `json:"pipelines"`
-	Pattern         string   `json:"pattern"`
-	IsDefault       bool     `json:"is_default"`
-	ResourceVersion int64    `json:"resource_version"`
-	GmtCreate       string   `json:"gmt_create"`
-	GmtModified     string   `json:"gmt_modified"`
-}
-
-// CreateDevopsViewRequest 创建 DevOps 视图请求。
-type CreateDevopsViewRequest struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	ViewType    string   `json:"view_type"`
-	Cluster     string   `json:"cluster"`
-	Namespace   string   `json:"namespace"`
-	Pipelines   []string `json:"pipelines"`
-	Pattern     string   `json:"pattern"`
-	IsDefault   bool     `json:"is_default"`
-}
-
-// UpdateDevopsViewRequest 更新 DevOps 视图请求。
-type UpdateDevopsViewRequest struct {
-	Name            string   `json:"name"`
-	Description     string   `json:"description"`
-	ViewType        string   `json:"view_type"`
-	Cluster         string   `json:"cluster"`
-	Namespace       string   `json:"namespace"`
-	Pipelines       []string `json:"pipelines"`
-	Pattern         string   `json:"pattern"`
-	IsDefault       bool     `json:"is_default"`
-	ResourceVersion int64    `json:"resource_version"`
-}
-
-// ListDevopsViewsResult DevOps 视图分页列表。
-type ListDevopsViewsResult struct {
-	Items []DevopsView `json:"items"`
-	Total int64        `json:"total"`
+// CreateDevopsClusterRequest 创建 DevOps 集群登记请求。
+type CreateDevopsClusterRequest struct {
+	Cluster      string   `json:"cluster"`
+	Namespace    string   `json:"namespace"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	RunNodes     []string `json:"run_nodes"`
+	RunNamespace string   `json:"run_namespace"`
 }

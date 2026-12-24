@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	devopsBaseURL  = "/pixiu/devops"
-	devopsViewsURL = devopsBaseURL + "/views"
+	devopsBaseURL     = "/pixiu/devops"
+	devopsClustersURL = devopsBaseURL + "/clusters"
 )
 
 type devopsRouter struct {
@@ -46,152 +46,66 @@ func NewRouter(o *options.Options) {
 }
 
 func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
-	persist := true
-	group := &apiregistry.Group{
+	clustersGroup := &apiregistry.Group{
 		Name:    "DevOps",
-		BaseURL: devopsBaseURL,
+		BaseURL: devopsClustersURL,
 		Entries: []apiregistry.RouteEntry{
-			{Method: "GET", RelativePath: "/config", Handler: dr.getConfig, Description: "获取 DevOps 启用配置", Persist: &persist},
-			{Method: "PUT", RelativePath: "/config", Handler: dr.updateConfig, Description: "更新 DevOps 启用配置", Persist: &persist},
+			{Method: "GET", RelativePath: "", Handler: dr.listClusters, Description: "获取 DevOps 集群登记列表"},
+			{Method: "POST", RelativePath: "", Handler: dr.createCluster, Description: "登记 DevOps 集群"},
+			{Method: "DELETE", RelativePath: "/:clusterId", Handler: dr.deleteCluster, Description: "删除 DevOps 集群登记"},
 		},
 	}
-	group.Register(ginEngine.Group(devopsBaseURL), dr.c.APIResource())
-
-	viewsGroup := &apiregistry.Group{
-		Name:    "DevOps",
-		BaseURL: devopsViewsURL,
-		Entries: []apiregistry.RouteEntry{
-			{Method: "POST", RelativePath: "", Handler: dr.createView, Description: "创建 DevOps 视图"},
-			{Method: "PUT", RelativePath: "/:viewId", Handler: dr.updateView, Description: "更新 DevOps 视图"},
-			{Method: "DELETE", RelativePath: "/:viewId", Handler: dr.deleteView, Description: "删除 DevOps 视图"},
-			{Method: "GET", RelativePath: "", Handler: dr.listViews, Description: "获取 DevOps 视图列表"},
-			{Method: "GET", RelativePath: "/:viewId", Handler: dr.getView, Description: "获取 DevOps 视图详情"},
-		},
-	}
-	viewsGroup.Register(ginEngine.Group(devopsViewsURL), dr.c.APIResource())
+	clustersGroup.Register(ginEngine.Group(devopsClustersURL), dr.c.APIResource())
 }
 
-func (dr *devopsRouter) getConfig(c *gin.Context) {
+func (dr *devopsRouter) listClusters(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	cfg, err := dr.c.Devops().GetConfig(c)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	r.Result = cfg
-	httputils.SetSuccess(c, r)
-}
-
-func (dr *devopsRouter) updateConfig(c *gin.Context) {
-	r := httputils.NewResponse()
-
-	var req types.UpdateDevopsConfigRequest
-	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	cfg, err := dr.c.Devops().UpdateConfig(c, &req)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	r.Result = cfg
-	httputils.SetSuccess(c, r)
-}
-
-func parseViewID(c *gin.Context) (int64, error) {
-	id, err := strconv.ParseInt(c.Param("viewId"), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("invalid view id")
-	}
-	return id, nil
-}
-
-func (dr *devopsRouter) createView(c *gin.Context) {
-	r := httputils.NewResponse()
-
-	var req types.CreateDevopsViewRequest
-	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	view, err := dr.c.Devops().CreateView(c, &req)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	r.Result = view
-	httputils.SetSuccess(c, r)
-}
-
-func (dr *devopsRouter) updateView(c *gin.Context) {
-	r := httputils.NewResponse()
-
-	id, err := parseViewID(c)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	var req types.UpdateDevopsViewRequest
-	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	view, err := dr.c.Devops().UpdateView(c, id, &req)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	r.Result = view
-	httputils.SetSuccess(c, r)
-}
-
-func (dr *devopsRouter) deleteView(c *gin.Context) {
-	r := httputils.NewResponse()
-
-	id, err := parseViewID(c)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	if err := dr.c.Devops().DeleteView(c, id); err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	httputils.SetSuccess(c, r)
-}
-
-func (dr *devopsRouter) getView(c *gin.Context) {
-	r := httputils.NewResponse()
-
-	id, err := parseViewID(c)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	view, err := dr.c.Devops().GetView(c, id)
-	if err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	r.Result = view
-	httputils.SetSuccess(c, r)
-}
-
-func (dr *devopsRouter) listViews(c *gin.Context) {
-	r := httputils.NewResponse()
-
-	var opts types.ListOptions
-	if err := httputils.ShouldBindAny(c, nil, nil, &opts); err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	result, err := dr.c.Devops().ListViews(c, opts)
+	result, err := dr.c.Devops().ListClusters(c)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
 	r.Result = result
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) createCluster(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	var req types.CreateDevopsClusterRequest
+	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	cluster, err := dr.c.Devops().CreateCluster(c, &req)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = cluster
+	httputils.SetSuccess(c, r)
+}
+
+func parseClusterID(c *gin.Context) (int64, error) {
+	id, err := strconv.ParseInt(c.Param("clusterId"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid cluster id")
+	}
+	return id, nil
+}
+
+func (dr *devopsRouter) deleteCluster(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	id, err := parseClusterID(c)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	if err := dr.c.Devops().DeleteCluster(c, id); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
 	httputils.SetSuccess(c, r)
 }
