@@ -16,17 +16,29 @@ limitations under the License.
 
 package types
 
-// DevopsConfig DevOps 启用配置（全局单例）：记录 Tekton 安装所在集群与命名空间。
-type DevopsConfig struct {
-	Enabled   bool   `json:"enabled"`
-	Cluster   string `json:"cluster"`
-	Namespace string `json:"namespace"`
+// DevopsCluster DevOps 集群登记：记录安装 Tekton 的集群与命名空间。
+type DevopsCluster struct {
+	Id           int64    `json:"id"`
+	Cluster      string   `json:"cluster"`
+	Namespace    string   `json:"namespace"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	RunNodes     []string `json:"run_nodes"`
+	RunNamespace string   `json:"run_namespace"`
+	GmtCreate    string   `json:"gmt_create"`
 }
 
-// UpdateDevopsConfigRequest 更新 DevOps 启用配置请求。
-// cluster / namespace 为空时沿用当前持久化值（用于仅切换 enabled）。
-type UpdateDevopsConfigRequest struct {
-	Enabled   bool   `json:"enabled"`
-	Cluster   string `json:"cluster"`
-	Namespace string `json:"namespace"`
+// ListDevopsClustersResult DevOps 集群登记列表。
+type ListDevopsClustersResult struct {
+	Items []DevopsCluster `json:"items"`
+}
+
+// CreateDevopsClusterRequest 创建 DevOps 集群登记请求。
+type CreateDevopsClusterRequest struct {
+	Cluster      string   `json:"cluster"`
+	Namespace    string   `json:"namespace"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	RunNodes     []string `json:"run_nodes"`
+	RunNamespace string   `json:"run_namespace"`
 }

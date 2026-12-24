@@ -17,6 +17,9 @@ limitations under the License.
 package devops
 
 import (
+	"fmt"
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
@@ -26,7 +29,10 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
-const devopsBaseURL = "/pixiu/devops"
+const (
+	devopsBaseURL     = "/pixiu/devops"
+	devopsClustersURL = devopsBaseURL + "/clusters"
+)
 
 type devopsRouter struct {
 	c controller.PixiuInterface
@@ -40,43 +46,66 @@ func NewRouter(o *options.Options) {
 }
 
 func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
-	persist := true
-	group := &apiregistry.Group{
+	clustersGroup := &apiregistry.Group{
 		Name:    "DevOps",
-		BaseURL: devopsBaseURL,
+		BaseURL: devopsClustersURL,
 		Entries: []apiregistry.RouteEntry{
-			{Method: "GET", RelativePath: "/config", Handler: dr.getConfig, Description: "获取 DevOps 启用配置", Persist: &persist},
-			{Method: "PUT", RelativePath: "/config", Handler: dr.updateConfig, Description: "更新 DevOps 启用配置", Persist: &persist},
+			{Method: "GET", RelativePath: "", Handler: dr.listClusters, Description: "获取 DevOps 集群登记列表"},
+			{Method: "POST", RelativePath: "", Handler: dr.createCluster, Description: "登记 DevOps 集群"},
+			{Method: "DELETE", RelativePath: "/:clusterId", Handler: dr.deleteCluster, Description: "删除 DevOps 集群登记"},
 		},
 	}
-	group.Register(ginEngine.Group(devopsBaseURL), dr.c.APIResource())
+	clustersGroup.Register(ginEngine.Group(devopsClustersURL), dr.c.APIResource())
 }
 
-func (dr *devopsRouter) getConfig(c *gin.Context) {
+func (dr *devopsRouter) listClusters(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	cfg, err := dr.c.Devops().GetConfig(c)
+	result, err := dr.c.Devops().ListClusters(c)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	r.Result = cfg
+	r.Result = result
 	httputils.SetSuccess(c, r)
 }
 
-func (dr *devopsRouter) updateConfig(c *gin.Context) {
+func (dr *devopsRouter) createCluster(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	var req types.UpdateDevopsConfigRequest
+	var req types.CreateDevopsClusterRequest
 	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	cfg, err := dr.c.Devops().UpdateConfig(c, &req)
+	cluster, err := dr.c.Devops().CreateCluster(c, &req)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	r.Result = cfg
+	r.Result = cluster
+	httputils.SetSuccess(c, r)
+}
+
+func parseClusterID(c *gin.Context) (int64, error) {
+	id, err := strconv.ParseInt(c.Param("clusterId"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid cluster id")
+	}
+	return id, nil
+}
+
+func (dr *devopsRouter) deleteCluster(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	id, err := parseClusterID(c)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	if err := dr.c.Devops().DeleteCluster(c, id); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
 	httputils.SetSuccess(c, r)
 }

@@ -14,21 +14,24 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package devops 管理 DevOps 启用配置（全局单例）：记录 Tekton 安装所在集群与命名空间，
-// 供前端在启用后按真实集群名组装 Tekton proxy API。
+// Package devops 管理 DevOps 集群登记：任何安装 Tekton 的集群都会被登记为 DevOps 集群，
+// 供前端按所选集群组装 Tekton proxy API。
 package devops
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
 // TektonChartName 应用商店中 Tekton Operator chart 名称；安装成功自动记录 DevOps 安装集群。
@@ -39,10 +42,12 @@ type Getter interface {
 }
 
 type Interface interface {
-	// GetConfig 读取当前 DevOps 启用配置；未写入时返回 enabled=false 的空配置。
-	GetConfig(ctx context.Context) (*types.DevopsConfig, error)
-	// UpdateConfig 手动更新 DevOps 配置（root/admin）。
-	UpdateConfig(ctx context.Context, req *types.UpdateDevopsConfigRequest) (*types.DevopsConfig, error)
+	// ListClusters 列出全部 DevOps 集群登记（所有登录用户可读，用于流水线集群选择）。
+	ListClusters(ctx context.Context) (*types.ListDevopsClustersResult, error)
+	// CreateCluster 手动登记 DevOps 集群（root/admin）。
+	CreateCluster(ctx context.Context, req *types.CreateDevopsClusterRequest) (*types.DevopsCluster, error)
+	// DeleteCluster 按 id 删除 DevOps 集群登记（root/admin）。
+	DeleteCluster(ctx context.Context, id int64) error
 }
 
 type controller struct {
@@ -55,64 +60,155 @@ func New(f db.ShareDaoFactory) Interface {
 	return &controller{factory: f}
 }
 
-func (c *controller) GetConfig(ctx context.Context) (*types.DevopsConfig, error) {
-	object, err := c.factory.Devops().Get(ctx)
+// decodeRunNodes 解析落库的 run_nodes JSON 数组；空串或非法内容返回空切片。
+func decodeRunNodes(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var nodes []string
+	if err := json.Unmarshal([]byte(raw), &nodes); err != nil || nodes == nil {
+		return []string{}
+	}
+	return nodes
+}
+
+// normalizeRunNodes 逐项 trim、丢弃空串并保持顺序去重。
+func normalizeRunNodes(nodes []string) []string {
+	result := make([]string, 0, len(nodes))
+	seen := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		node = strings.TrimSpace(node)
+		if node == "" {
+			continue
+		}
+		if _, ok := seen[node]; ok {
+			continue
+		}
+		seen[node] = struct{}{}
+		result = append(result, node)
+	}
+	return result
+}
+
+func convertCluster(object *model.DevopsCluster) *types.DevopsCluster {
+	if object == nil {
+		return nil
+	}
+	return &types.DevopsCluster{
+		Id:           object.Id,
+		Cluster:      object.Cluster,
+		Namespace:    object.Namespace,
+		Name:         object.Name,
+		Description:  object.Description,
+		RunNodes:     decodeRunNodes(object.RunNodes),
+		RunNamespace: object.RunNamespace,
+		GmtCreate:    object.GmtCreate.Format("2006-01-02 15:04:05"),
+	}
+}
+
+func (c *controller) ListClusters(ctx context.Context) (*types.ListDevopsClustersResult, error) {
+	objects, err := c.factory.Devops().ListClusters(ctx)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
-	if object == nil {
-		return &types.DevopsConfig{}, nil
+	items := make([]types.DevopsCluster, 0, len(objects))
+	for i := range objects {
+		items = append(items, *convertCluster(&objects[i]))
 	}
-	return &types.DevopsConfig{
-		Enabled:   object.Enabled,
-		Cluster:   object.Cluster,
-		Namespace: object.Namespace,
-	}, nil
+	return &types.ListDevopsClustersResult{Items: items}, nil
 }
 
-func (c *controller) UpdateConfig(ctx context.Context, req *types.UpdateDevopsConfigRequest) (*types.DevopsConfig, error) {
+func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsClusterRequest) (*types.DevopsCluster, error) {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
-
-	current, err := c.GetConfig(ctx)
-	if err != nil {
-		return nil, err
-	}
-	cluster, namespace, enabled, err := resolveConfig(current, req)
-	if err != nil {
-		return nil, apierrors.NewError(err, http.StatusBadRequest)
-	}
-	if cluster != "" && (enabled || req.Cluster != "") {
-		if err := c.validateCluster(ctx, cluster); err != nil {
-			return nil, err
-		}
-	}
-
-	saved, err := c.upsert(ctx, cluster, namespace, enabled)
-	if err != nil {
-		return nil, err
-	}
-	return saved, nil
-}
-
-// resolveConfig 合并既有配置与请求值：请求值优先，缺省沿用当前持久化值；启用时集群与命名空间必填。
-func resolveConfig(current *types.DevopsConfig, req *types.UpdateDevopsConfigRequest) (string, string, bool, error) {
 	if req == nil {
-		return "", "", false, fmt.Errorf("empty devops config request")
+		return nil, apierrors.NewError(fmt.Errorf("empty devops cluster request"), http.StatusBadRequest)
 	}
 	cluster := strings.TrimSpace(req.Cluster)
-	if cluster == "" && current != nil {
-		cluster = current.Cluster
-	}
 	namespace := strings.TrimSpace(req.Namespace)
-	if namespace == "" && current != nil {
-		namespace = current.Namespace
+	name := strings.TrimSpace(req.Name)
+	description := strings.TrimSpace(req.Description)
+	runNodes := normalizeRunNodes(req.RunNodes)
+	runNamespace := strings.TrimSpace(req.RunNamespace)
+	if cluster == "" || namespace == "" {
+		return nil, apierrors.NewError(fmt.Errorf("cluster and namespace are required"), http.StatusBadRequest)
 	}
-	if req.Enabled && (cluster == "" || namespace == "") {
-		return "", "", false, fmt.Errorf("enabled devops requires cluster and namespace")
+	if runNamespace == "" {
+		return nil, apierrors.NewError(fmt.Errorf("run_namespace is required"), http.StatusBadRequest)
 	}
-	return cluster, namespace, req.Enabled, nil
+	if err := c.validateCluster(ctx, cluster); err != nil {
+		return nil, err
+	}
+	existing, err := c.factory.Devops().GetClusterByName(ctx, cluster)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	if existing != nil {
+		return nil, apierrors.NewError(fmt.Errorf("devops cluster %s already exists", cluster), http.StatusConflict)
+	}
+	if name != "" {
+		if utf8.RuneCountInString(name) > 128 {
+			return nil, apierrors.NewError(fmt.Errorf("devops cluster name is too long (max 128)"), http.StatusBadRequest)
+		}
+		dup, err := c.factory.Devops().GetClusterByDisplayName(ctx, name)
+		if err != nil {
+			return nil, apierrors.ErrServerInternal
+		}
+		if dup != nil {
+			return nil, apierrors.NewError(fmt.Errorf("devops cluster name %s already exists", name), http.StatusConflict)
+		}
+	}
+	if utf8.RuneCountInString(description) > 512 {
+		return nil, apierrors.NewError(fmt.Errorf("devops cluster description is too long (max 512)"), http.StatusBadRequest)
+	}
+	if utf8.RuneCountInString(runNamespace) > 128 {
+		return nil, apierrors.NewError(fmt.Errorf("devops cluster run_namespace is too long (max 128)"), http.StatusBadRequest)
+	}
+	if len(runNodes) > 64 {
+		return nil, apierrors.NewError(fmt.Errorf("too many run nodes (max 64)"), http.StatusBadRequest)
+	}
+	for _, node := range runNodes {
+		if utf8.RuneCountInString(node) > 128 {
+			return nil, apierrors.NewError(fmt.Errorf("devops cluster run node is too long (max 128)"), http.StatusBadRequest)
+		}
+	}
+	rawRunNodes, err := json.Marshal(runNodes)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	object := &model.DevopsCluster{
+		Cluster:      cluster,
+		Namespace:    namespace,
+		Name:         name,
+		Description:  description,
+		RunNodes:     string(rawRunNodes),
+		RunNamespace: runNamespace,
+	}
+	if err := c.factory.Devops().UpsertCluster(ctx, object); err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	saved, err := c.factory.Devops().GetClusterByName(ctx, cluster)
+	if err != nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	if saved == nil {
+		return nil, apierrors.ErrServerInternal
+	}
+	return convertCluster(saved), nil
+}
+
+func (c *controller) DeleteCluster(ctx context.Context, id int64) error {
+	if err := controllerutil.CheckAdmin(ctx); err != nil {
+		return err
+	}
+	if err := c.factory.Devops().DeleteCluster(ctx, id); err != nil {
+		if utilerrors.IsRecordNotFound(err) {
+			return apierrors.NewError(fmt.Errorf("devops cluster not found"), http.StatusNotFound)
+		}
+		return apierrors.ErrServerInternal
+	}
+	return nil
 }
 
 func (c *controller) validateCluster(ctx context.Context, cluster string) error {
@@ -126,39 +222,25 @@ func (c *controller) validateCluster(ctx context.Context, cluster string) error 
 	return nil
 }
 
-func (c *controller) upsert(ctx context.Context, cluster, namespace string, enabled bool) (*types.DevopsConfig, error) {
-	object := &model.DevopsConfig{
-		ConfigKey: model.DevopsDefaultConfigKey,
-		Cluster:   cluster,
-		Namespace: namespace,
-		Enabled:   enabled,
-	}
-	if err := c.factory.Devops().Upsert(ctx, object); err != nil {
-		return nil, apierrors.ErrServerInternal
-	}
-	return c.GetConfig(ctx)
-}
-
-// RecordInstall 应用商店安装 Tekton chart 成功后自动记录 DevOps 启用集群与命名空间。
+// RecordInstall 应用商店安装 Tekton chart 成功后自动登记 DevOps 集群与命名空间（幂等 upsert）。
 func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
 	cluster = strings.TrimSpace(cluster)
 	namespace = strings.TrimSpace(namespace)
 	if cluster == "" || namespace == "" {
 		return nil
 	}
-	_, err := (&controller{factory: factory}).upsert(ctx, cluster, namespace, true)
-	return err
+	return factory.Devops().UpsertCluster(ctx, &model.DevopsCluster{
+		Cluster:   cluster,
+		Namespace: namespace,
+	})
 }
 
-// RecordUninstall 卸载 Tekton chart 成功后，若配置仍指向该集群命名空间则自动停用。
+// RecordUninstall 卸载 Tekton chart 成功后移除对应集群命名空间的 DevOps 集群登记（幂等）。
 func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
-	object, err := factory.Devops().Get(ctx)
-	if err != nil {
-		return err
-	}
-	if object == nil || object.Cluster != cluster || object.Namespace != namespace {
+	cluster = strings.TrimSpace(cluster)
+	namespace = strings.TrimSpace(namespace)
+	if cluster == "" || namespace == "" {
 		return nil
 	}
-	object.Enabled = false
-	return factory.Devops().Upsert(ctx, object)
+	return factory.Devops().DeleteClusterByName(ctx, cluster, namespace)
 }
