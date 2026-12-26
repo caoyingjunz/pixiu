@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -117,8 +116,14 @@ func (c *controller) execute(ctx context.Context, rec *model.AppstoreInstall) {
 	case model.InstallOpUninstall:
 		execErr = c.doUninstall(ctx, rec, sink)
 		if execErr == nil {
-			if strings.EqualFold(rec.ChartName, devopsctrl.TektonChartName) {
-				if err := devopsctrl.RecordUninstall(ctx, c.factory, rec.Cluster, rec.Namespace); err != nil {
+			// 卸载后探测集群 Tekton API：确认已不存在则移除执行集群记录（不再依赖 chart 名称）
+			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			hasTekton, probeErr := devopsctrl.HasTektonAPI(probeCtx, c.factory, rec.Cluster)
+			cancel()
+			if probeErr != nil {
+				klog.Errorf("failed to probe tekton api for install(%d): %v", rec.Id, probeErr)
+			} else if !hasTekton {
+				if err := devopsctrl.RecordUninstall(ctx, c.factory, rec.Cluster); err != nil {
 					klog.Errorf("failed to record devops uninstall for install(%d): %v", rec.Id, err)
 				}
 			}
@@ -156,7 +161,13 @@ func (c *controller) execute(ctx context.Context, rec *model.AppstoreInstall) {
 		if err := c.factory.Chart().IncrementInstallCount(ctx, rec.ChartId); err != nil {
 			klog.Errorf("failed to increment install count for chart(%d): %v", rec.ChartId, err)
 		}
-		if strings.EqualFold(rec.ChartName, devopsctrl.TektonChartName) {
+		// 安装后探测集群 Tekton API：存在则自动登记执行集群（已有记录保持不动，不再依赖 chart 名称）
+		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		hasTekton, probeErr := devopsctrl.HasTektonAPI(probeCtx, c.factory, rec.Cluster)
+		cancel()
+		if probeErr != nil {
+			klog.Errorf("failed to probe tekton api for install(%d): %v", rec.Id, probeErr)
+		} else if hasTekton {
 			if err := devopsctrl.RecordInstall(ctx, c.factory, rec.Cluster, rec.Namespace); err != nil {
 				klog.Errorf("failed to record devops install for install(%d): %v", rec.Id, err)
 			}

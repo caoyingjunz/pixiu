@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package devops 管理执行集群：任何安装 Tekton 的集群都会被自动添加为执行集群，
+// Package devops 管理执行集群：任何具备 Tekton API 的集群都会被自动添加为执行集群，
 // 供前端按所选集群组装 Tekton proxy API。
 package devops
 
@@ -26,7 +26,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/discovery"
+
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
+	"github.com/caoyingjunz/pixiu/pkg/client"
+	clusterctrl "github.com/caoyingjunz/pixiu/pkg/controller/cluster"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
@@ -34,8 +39,8 @@ import (
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// TektonChartName 应用商店中 Tekton Operator chart 名称；安装成功自动记录执行集群。
-const TektonChartName = "tekton-operator"
+// tektonAPIGroupVersion 探测执行集群 Tekton API 的 GroupVersion。
+const tektonAPIGroupVersion = "tekton.dev/v1"
 
 type Getter interface {
 	Devops() Interface
@@ -216,7 +221,36 @@ func (c *controller) validateCluster(ctx context.Context, cluster string) error 
 	return nil
 }
 
-// RecordInstall 应用商店安装 Tekton chart 成功后自动添加执行集群与命名空间（幂等 upsert）。
+// probeTektonAPI 探测 discovery 是否提供 Tekton API（tekton.dev/v1）。
+func probeTektonAPI(d discovery.DiscoveryInterface) (bool, error) {
+	if _, err := d.ServerResourcesForGroupVersion(tektonAPIGroupVersion); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// HasTektonAPI 探测集群是否具备 Tekton API（tekton.dev/v1）。
+// (true, nil)=存在；(false, nil)=明确不存在（API 404）；其它错误（集群不存在/不可达/认证权限失败）返回 err，调用方不应据此判定不存在。
+func HasTektonAPI(ctx context.Context, factory db.ShareDaoFactory, cluster string) (bool, error) {
+	object, err := factory.Cluster().GetBy(ctx, db.WithName(cluster))
+	if err != nil {
+		return false, err
+	}
+	if object == nil {
+		return false, fmt.Errorf("cluster %s not found", cluster)
+	}
+	opts := clusterctrl.ResolveClusterSetOptions(ctx, factory, object)
+	cs, err := client.NewClusterSetWithOptions(object.KubeConfig, opts)
+	if err != nil {
+		return false, err
+	}
+	return probeTektonAPI(cs.Client.Discovery())
+}
+
+// RecordInstall 应用商店安装成功且探测到 Tekton API 后自动添加执行集群（仅缺失时插入，已存在保持原记录不变）。
 func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
 	cluster = strings.TrimSpace(cluster)
 	namespace = strings.TrimSpace(namespace)
@@ -228,22 +262,19 @@ func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, nam
 		return err
 	}
 	if len(existing) > 0 {
-		return factory.Devops().Update(ctx, existing[0].Id, existing[0].ResourceVersion, map[string]interface{}{
-			"namespace": namespace,
-		})
+		return nil
 	}
 	_, err = factory.Devops().Create(ctx, &model.DevopsCluster{Cluster: cluster, Namespace: namespace})
 	return err
 }
 
-// RecordUninstall 卸载 Tekton chart 成功后移除对应集群命名空间的执行集群（幂等）。
-func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
+// RecordUninstall 卸载成功且探测到 Tekton API 已不存在后移除该集群的执行集群记录（幂等）。
+func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster string) error {
 	cluster = strings.TrimSpace(cluster)
-	namespace = strings.TrimSpace(namespace)
-	if cluster == "" || namespace == "" {
+	if cluster == "" {
 		return nil
 	}
-	objects, err := factory.Devops().List(ctx, db.WithDevopsCluster(cluster), db.WithNamespace(namespace))
+	objects, err := factory.Devops().List(ctx, db.WithDevopsCluster(cluster))
 	if err != nil {
 		return err
 	}

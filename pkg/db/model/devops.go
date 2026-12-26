@@ -22,7 +22,7 @@ func init() {
 	register(&DevopsCluster{})
 }
 
-// DevopsCluster 执行集群：任何安装过 Tekton Operator 的集群都会被自动添加，
+// DevopsCluster 执行集群：任何具备 Tekton API 的集群都会被自动添加，
 // 执行集群表非空即代表 DevOps 已启用（添加即启用）。
 type DevopsCluster struct {
 	pixiu.Model
