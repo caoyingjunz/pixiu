@@ -213,7 +213,7 @@ func (c *controller) Ping(ctx context.Context, req *types.PingAlertChannelReques
 	if err := ctrlutil.CheckAdmin(ctx); err != nil {
 		return err
 	}
-	if err := notify.PingChannel(ctx, c.factory, req.ChannelType, req.Config); err != nil {
+	if err := notify.PingChannel(req.ChannelType, req.Config); err != nil {
 		klog.Errorf("ping channel connectivity failed (type=%d): %v", req.ChannelType, err)
 		return apierrors.NewError(err, http.StatusBadRequest)
 	}

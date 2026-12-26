@@ -20,34 +20,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
-type DingTalkChannelConfig struct {
-	WebhookURL string `json:"webhook_url"`
-	Secret     string `json:"secret"`
-}
-
-type WebhookChannelConfig struct {
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
-}
-
-type WeComChannelConfig struct {
-	WebhookURL string `json:"webhook_url"`
-}
-
-type FeishuChannelConfig struct {
-	WebhookURL string `json:"webhook_url"`
-	Secret     string `json:"secret"`
-}
-
-// EmailChannelConfig 邮件渠道配置。
-// To 为收件人列表；EmailID 指向 emails 表中的 SMTP 配置，0 表示使用默认配置。
-type EmailChannelConfig struct {
-	To      []string `json:"to"`
-	EmailID int64    `json:"email_id"`
+// ChannelConfig 通知渠道投递配置，与告警渠道模型完全解耦。
+// 不同渠道按需消费其中字段：
+//   - 钉钉/企微/飞书：WebhookURL、Secret；
+//   - Webhook：URL、Headers；
+//   - 邮件：To、EmailID（0 表示使用默认 SMTP 配置）。
+type ChannelConfig struct {
+	WebhookURL string            `json:"webhook_url,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Secret     string            `json:"secret,omitempty"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	To         []string          `json:"to,omitempty"`
+	EmailID    int64             `json:"email_id,omitempty"`
 }
 
 type DingTalkNotificationExtension struct {
@@ -65,46 +51,6 @@ type FeishuNotificationExtension struct {
 // EmailNotificationExtension 邮件渠道发送期附加参数。
 type EmailNotificationExtension struct {
 	EmailID int64 `json:"email_id"`
-}
-
-func parseDingTalkChannelConfig(raw string) DingTalkChannelConfig {
-	cfg := DingTalkChannelConfig{}
-	if raw = strings.TrimSpace(raw); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
-	}
-	return cfg
-}
-
-func parseWebhookChannelConfig(raw string) WebhookChannelConfig {
-	cfg := WebhookChannelConfig{}
-	if raw = strings.TrimSpace(raw); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
-	}
-	return cfg
-}
-
-func parseWeComChannelConfig(raw string) WeComChannelConfig {
-	cfg := WeComChannelConfig{}
-	if raw = strings.TrimSpace(raw); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
-	}
-	return cfg
-}
-
-func parseFeishuChannelConfig(raw string) FeishuChannelConfig {
-	cfg := FeishuChannelConfig{}
-	if raw = strings.TrimSpace(raw); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
-	}
-	return cfg
-}
-
-func parseEmailChannelConfig(raw string) EmailChannelConfig {
-	cfg := EmailChannelConfig{}
-	if raw = strings.TrimSpace(raw); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
-	}
-	return cfg
 }
 
 func parseDingTalkExtension(raw string) DingTalkNotificationExtension {
@@ -147,59 +93,51 @@ func marshalExtension(v interface{}) string {
 	return string(raw)
 }
 
-// ResolveTargetFromChannel 把通用渠道配置解析为中性消息的 Receiver + Extension。
-// 告警编排层与 MCP/AIOps 均可复用，避免各自重复解析渠道配置。
-func ResolveTargetFromChannel(channel *model.AlertChannel) (receiver, extension string, err error) {
-	if channel == nil {
-		return "", "", fmt.Errorf("notify channel is nil")
-	}
-	if !channel.Enabled {
-		return "", "", fmt.Errorf("notify channel(%d) is disabled", channel.Id)
-	}
-
-	switch channel.ChannelType {
-	case model.AlertNotifyChannelDingTalk:
-		cfg := parseDingTalkChannelConfig(channel.Config)
-		receiver = strings.TrimSpace(cfg.WebhookURL)
+// ResolveTarget 根据渠道类型与投递配置生成中性消息，并校验必填参数。
+func ResolveTarget(channel Channel, cfg ChannelConfig) (*Message, error) {
+	msg := &Message{Channel: channel}
+	switch channel {
+	case ChannelDingTalk:
+		receiver := strings.TrimSpace(cfg.WebhookURL)
 		if receiver == "" {
-			return "", "", fmt.Errorf("dingtalk webhook_url is not configured in channel(%d)", channel.Id)
+			return nil, fmt.Errorf("dingtalk webhook_url is empty")
 		}
-		extension = marshalExtension(DingTalkNotificationExtension{Secret: cfg.Secret})
-		return receiver, extension, nil
-	case model.AlertNotifyChannelWebhook:
-		cfg := parseWebhookChannelConfig(channel.Config)
-		receiver = strings.TrimSpace(cfg.URL)
+		msg.Receiver = receiver
+		msg.Extension = marshalExtension(DingTalkNotificationExtension{Secret: cfg.Secret})
+		return msg, nil
+	case ChannelWebhook:
+		receiver := strings.TrimSpace(cfg.URL)
 		if receiver == "" {
-			return "", "", fmt.Errorf("webhook url is not configured in channel(%d)", channel.Id)
+			return nil, fmt.Errorf("webhook url is empty")
 		}
-		extension = marshalExtension(WebhookNotificationExtension{Headers: cfg.Headers})
-		return receiver, extension, nil
-	case model.AlertNotifyChannelWeCom:
-		cfg := parseWeComChannelConfig(channel.Config)
-		receiver = strings.TrimSpace(cfg.WebhookURL)
+		msg.Receiver = receiver
+		msg.Extension = marshalExtension(WebhookNotificationExtension{Headers: cfg.Headers})
+		return msg, nil
+	case ChannelWeCom:
+		receiver := strings.TrimSpace(cfg.WebhookURL)
 		if receiver == "" {
-			return "", "", fmt.Errorf("wecom webhook_url is not configured in channel(%d)", channel.Id)
+			return nil, fmt.Errorf("wecom webhook_url is empty")
 		}
-		return receiver, "", nil
-	case model.AlertNotifyChannelFeishu:
-		cfg := parseFeishuChannelConfig(channel.Config)
-		receiver = strings.TrimSpace(cfg.WebhookURL)
+		msg.Receiver = receiver
+		return msg, nil
+	case ChannelFeishu:
+		receiver := strings.TrimSpace(cfg.WebhookURL)
 		if receiver == "" {
-			return "", "", fmt.Errorf("feishu webhook_url is not configured in channel(%d)", channel.Id)
+			return nil, fmt.Errorf("feishu webhook_url is empty")
 		}
-		extension = marshalExtension(FeishuNotificationExtension{Secret: cfg.Secret})
-		return receiver, extension, nil
-	case model.AlertNotifyChannelEmail:
-		cfg := parseEmailChannelConfig(channel.Config)
+		msg.Receiver = receiver
+		msg.Extension = marshalExtension(FeishuNotificationExtension{Secret: cfg.Secret})
+		return msg, nil
+	case ChannelEmail:
 		to := normalizeEmailReceivers(cfg.To)
 		if len(to) == 0 {
-			return "", "", fmt.Errorf("email recipients are not configured in channel(%d)", channel.Id)
+			return nil, fmt.Errorf("email recipients are empty")
 		}
-		receiver = strings.Join(to, ",")
-		extension = marshalExtension(EmailNotificationExtension{EmailID: cfg.EmailID})
-		return receiver, extension, nil
+		msg.Receiver = strings.Join(to, ",")
+		msg.Extension = marshalExtension(EmailNotificationExtension{EmailID: cfg.EmailID})
+		return msg, nil
 	default:
-		return "", "", fmt.Errorf("channel type %d is not supported in channel(%d)", channel.ChannelType, channel.Id)
+		return nil, fmt.Errorf("unsupported notify channel: %s", channel)
 	}
 }
 

@@ -40,6 +40,7 @@ import (
 	emailrouter "github.com/caoyingjunz/pixiu/api/server/router/email"
 	extensionrouter "github.com/caoyingjunz/pixiu/api/server/router/extension"
 	"github.com/caoyingjunz/pixiu/api/server/router/node"
+	notifyrouter "github.com/caoyingjunz/pixiu/api/server/router/notify"
 	"github.com/caoyingjunz/pixiu/api/server/router/plan"
 	"github.com/caoyingjunz/pixiu/api/server/router/proxy"
 	"github.com/caoyingjunz/pixiu/api/server/router/role"
@@ -79,6 +80,7 @@ func InstallRouters(o *options.Options) {
 		aiops.NewRouter,
 		alertrouter.NewRouter,
 		emailrouter.NewRouter,
+		notifyrouter.NewRouter,
 		tunnel.NewRouter,
 		extensionrouter.NewRouter,
 		backup.NewRouter,

@@ -35,6 +35,7 @@ import (
 	extensioncontroller "github.com/caoyingjunz/pixiu/pkg/controller/extension"
 	"github.com/caoyingjunz/pixiu/pkg/controller/helm"
 	"github.com/caoyingjunz/pixiu/pkg/controller/node"
+	"github.com/caoyingjunz/pixiu/pkg/controller/notify"
 	"github.com/caoyingjunz/pixiu/pkg/controller/plan"
 	"github.com/caoyingjunz/pixiu/pkg/controller/role"
 	"github.com/caoyingjunz/pixiu/pkg/controller/runner"
@@ -61,6 +62,7 @@ type PixiuInterface interface {
 	aiops.Getter
 	alert.Getter
 	email.Getter
+	notify.Getter
 	auth.Getter
 	access.Getter
 	backup.Getter
@@ -98,6 +100,9 @@ func (p *pixiu) Aiops() aiops.Interface           { return p.aiopsCtrl }
 func (p *pixiu) Alert() alert.Interface           { return alert.New(p.cc, p.factory) }
 func (p *pixiu) Email() email.Interface {
 	return email.New(p.cc, p.factory)
+}
+func (p *pixiu) Notify() notify.Interface {
+	return notify.New(p.cc, p.factory)
 }
 func (p *pixiu) Auth() auth.Interface {
 	return auth.New(p.cc, p.factory)

@@ -18,6 +18,8 @@ package notify
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"k8s.io/klog/v2"
@@ -25,7 +27,6 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/alert/labelmap"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
-	basenotify "github.com/caoyingjunz/pixiu/pkg/notify"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
@@ -33,11 +34,10 @@ const maxNotifyRetry = 3
 
 type Manager struct {
 	factory db.ShareDaoFactory
-	sender  *basenotify.Sender
 }
 
 func NewManager(factory db.ShareDaoFactory) *Manager {
-	return &Manager{factory: factory, sender: basenotify.New(factory)}
+	return &Manager{factory: factory}
 }
 
 func (n *Manager) EnqueueForEvent(ctx context.Context, rule *model.AlertRule, event *model.AlertEvent, recovered bool) error {
@@ -174,7 +174,54 @@ func (n *Manager) loadBatchEvents(ctx context.Context, ids []int64, current *mod
 }
 
 func resolveNotificationTargetFromChannel(channel *model.AlertChannel) (receiver, extension string, err error) {
-	return basenotify.ResolveTargetFromChannel(channel)
+	if channel == nil {
+		return "", "", fmt.Errorf("alert channel is nil")
+	}
+	if !channel.Enabled {
+		return "", "", fmt.Errorf("alert channel(%d) is disabled", channel.Id)
+	}
+
+	switch channel.ChannelType {
+	case model.AlertNotifyChannelDingTalk:
+		cfg := parseDingTalkChannelConfig(channel.Config)
+		receiver = strings.TrimSpace(cfg.WebhookURL)
+		if receiver == "" {
+			return "", "", fmt.Errorf("dingtalk webhook_url is not configured in channel(%d)", channel.Id)
+		}
+		extension = marshalNotificationExtension(DingTalkNotificationExtension{
+			Secret: cfg.Secret,
+		})
+		return receiver, extension, nil
+	case model.AlertNotifyChannelWebhook:
+		cfg := parseWebhookChannelConfig(channel.Config)
+		receiver = strings.TrimSpace(cfg.URL)
+		if receiver == "" {
+			return "", "", fmt.Errorf("webhook url is not configured in channel(%d)", channel.Id)
+		}
+		extension = marshalNotificationExtension(WebhookNotificationExtension{
+			Headers: cfg.Headers,
+		})
+		return receiver, extension, nil
+	case model.AlertNotifyChannelWeCom:
+		cfg := parseWeComChannelConfig(channel.Config)
+		receiver = strings.TrimSpace(cfg.WebhookURL)
+		if receiver == "" {
+			return "", "", fmt.Errorf("wecom webhook_url is not configured in channel(%d)", channel.Id)
+		}
+		return receiver, "", nil
+	case model.AlertNotifyChannelFeishu:
+		cfg := parseFeishuChannelConfig(channel.Config)
+		receiver = strings.TrimSpace(cfg.WebhookURL)
+		if receiver == "" {
+			return "", "", fmt.Errorf("feishu webhook_url is not configured in channel(%d)", channel.Id)
+		}
+		extension = marshalNotificationExtension(FeishuNotificationExtension{
+			Secret: cfg.Secret,
+		})
+		return receiver, extension, nil
+	default:
+		return "", "", fmt.Errorf("channel type %d is not supported in channel(%d)", channel.ChannelType, channel.Id)
+	}
 }
 
 func (n *Manager) DispatchPending(ctx context.Context) error {
@@ -255,7 +302,7 @@ func (n *Manager) dispatchOne(ctx context.Context, item *model.AlertNotification
 		return nil
 	}
 
-	sendErr := n.sendByChannel(ctx, item)
+	sendErr := sendByChannel(item)
 	if sendErr != nil {
 		klog.Errorf("failed to send notification(%d) via channel type %d: %v", item.Id, item.Channel, sendErr)
 	}
@@ -275,15 +322,24 @@ func (n *Manager) dispatchOne(ctx context.Context, item *model.AlertNotification
 	return n.factory.Alert().Notification().Update(ctx, item.Id, item.ResourceVersion+1, updates)
 }
 
-// sendByChannel 把告警通知记录转换为中性消息，委托统一发送层投递。
-func (n *Manager) sendByChannel(ctx context.Context, item *model.AlertNotification) error {
-	return n.sender.Send(ctx, &basenotify.Message{
-		Channel:   item.Channel,
-		Receiver:  item.Receiver,
-		Title:     item.Title,
-		Content:   item.Content,
-		Extension: item.Extension,
-		EventID:   item.EventId,
-		RuleID:    item.RuleId,
-	})
+func sendByChannel(item *model.AlertNotification) error {
+	switch item.Channel {
+	case model.AlertNotifyChannelEmail:
+		return sendEmail(item)
+	case model.AlertNotifyChannelDingTalk:
+		return sendDingTalk(item)
+	case model.AlertNotifyChannelWeCom:
+		return sendWeCom(item)
+	case model.AlertNotifyChannelWebhook:
+		return sendWebhook(item)
+	case model.AlertNotifyChannelFeishu:
+		return sendFeishu(item)
+	default:
+		return fmt.Errorf("unsupported notify channel: %d", item.Channel)
+	}
+}
+
+func sendEmail(item *model.AlertNotification) error {
+	_ = item
+	return fmt.Errorf("email notification is not implemented")
 }

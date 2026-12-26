@@ -26,8 +26,6 @@ type webhookPayload struct {
 	Title     string `json:"title"`
 	Content   string `json:"content"`
 	Channel   string `json:"channel"`
-	EventId   int64  `json:"event_id"`
-	RuleId    int64  `json:"rule_id"`
 	Timestamp string `json:"timestamp"`
 }
 
@@ -42,8 +40,6 @@ func sendWebhook(msg *Message) error {
 		Title:     msg.Title,
 		Content:   msg.Content,
 		Channel:   "webhook",
-		EventId:   msg.EventID,
-		RuleId:    msg.RuleID,
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
 

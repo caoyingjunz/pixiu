@@ -207,7 +207,7 @@ func RegisterBuiltin(reg *Registry, factory db.ShareDaoFactory) error {
 			return err
 		}
 	}
-	return registerNotificationTools(reg, b)
+	return nil
 }
 
 func wrapMapHandler(fn func(ctx context.Context, args map[string]interface{}) (string, error)) func(ctx context.Context, raw json.RawMessage) (any, error) {

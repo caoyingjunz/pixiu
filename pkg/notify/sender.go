@@ -25,7 +25,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
-// Sender 统一发送器，供告警通知、AIOps 智能体结论、MCP 工具等复用。
+// Sender 统一发送器，供独立通知 API 等调用方复用。
 // factory 仅用于邮件渠道查询 SMTP 配置；其他渠道为无状态发送。
 type Sender struct {
 	factory db.ShareDaoFactory
@@ -41,18 +41,18 @@ func (s *Sender) Send(ctx context.Context, msg *Message) error {
 		return fmt.Errorf("notify message is nil")
 	}
 	switch msg.Channel {
-	case model.AlertNotifyChannelDingTalk:
+	case ChannelDingTalk:
 		return sendDingTalk(msg)
-	case model.AlertNotifyChannelWeCom:
+	case ChannelWeCom:
 		return sendWeCom(msg)
-	case model.AlertNotifyChannelFeishu:
+	case ChannelFeishu:
 		return sendFeishu(msg)
-	case model.AlertNotifyChannelWebhook:
+	case ChannelWebhook:
 		return sendWebhook(msg)
-	case model.AlertNotifyChannelEmail:
+	case ChannelEmail:
 		return s.sendEmail(ctx, msg)
 	default:
-		return fmt.Errorf("unsupported notify channel: %d", msg.Channel)
+		return fmt.Errorf("unsupported notify channel: %s", msg.Channel)
 	}
 }
 
