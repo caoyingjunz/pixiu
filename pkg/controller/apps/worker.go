@@ -31,7 +31,6 @@ import (
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
-	devopsctrl "github.com/caoyingjunz/pixiu/pkg/controller/devops"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
@@ -116,10 +115,6 @@ func (c *controller) execute(ctx context.Context, rec *model.AppstoreInstall) {
 	case model.InstallOpUninstall:
 		execErr = c.doUninstall(ctx, rec, sink)
 		if execErr == nil {
-			// 卸载成功即移除该集群的执行集群记录（无需探测 Tekton API；失败只记日志，不影响卸载结果）
-			if err := devopsctrl.RecordUninstall(ctx, c.factory, rec.Cluster); err != nil {
-				klog.Errorf("failed to record devops uninstall for install(%d): %v", rec.Id, err)
-			}
 			// 卸载成功：记录已被删除，无需回写
 			sink.Printf("操作完成")
 			return
@@ -153,17 +148,6 @@ func (c *controller) execute(ctx context.Context, rec *model.AppstoreInstall) {
 	if op == model.InstallOpInstall {
 		if err := c.factory.Chart().IncrementInstallCount(ctx, rec.ChartId); err != nil {
 			klog.Errorf("failed to increment install count for chart(%d): %v", rec.ChartId, err)
-		}
-		// 安装后探测集群 Tekton API：存在则自动登记执行集群（已有记录保持不动，不再依赖 chart 名称）
-		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		hasTekton, probeErr := devopsctrl.HasTektonAPI(probeCtx, c.factory, rec.Cluster)
-		cancel()
-		if probeErr != nil {
-			klog.Errorf("failed to probe tekton api for install(%d): %v", rec.Id, probeErr)
-		} else if hasTekton {
-			if err := devopsctrl.RecordInstall(ctx, c.factory, rec.Cluster, rec.Namespace); err != nil {
-				klog.Errorf("failed to record devops install for install(%d): %v", rec.Id, err)
-			}
 		}
 	}
 	sink.Printf("操作完成")

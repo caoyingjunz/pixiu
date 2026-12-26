@@ -264,39 +264,3 @@ func HasTektonAPI(ctx context.Context, factory db.ShareDaoFactory, cluster strin
 	}
 	return probeTektonAPI(cs.Client.Discovery())
 }
-
-// RecordInstall 应用商店安装成功且探测到 Tekton API 后自动添加执行集群（仅缺失时插入，已存在保持原记录不变）。
-func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
-	cluster = strings.TrimSpace(cluster)
-	namespace = strings.TrimSpace(namespace)
-	if cluster == "" || namespace == "" {
-		return nil
-	}
-	existing, err := factory.Devops().List(ctx, db.WithDevopsCluster(cluster))
-	if err != nil {
-		return err
-	}
-	if len(existing) > 0 {
-		return nil
-	}
-	_, err = factory.Devops().Create(ctx, &model.DevopsCluster{Cluster: cluster, Namespace: namespace})
-	return err
-}
-
-// RecordUninstall 卸载成功且探测到 Tekton API 已不存在后移除该集群的执行集群记录（幂等）。
-func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster string) error {
-	cluster = strings.TrimSpace(cluster)
-	if cluster == "" {
-		return nil
-	}
-	objects, err := factory.Devops().List(ctx, db.WithDevopsCluster(cluster))
-	if err != nil {
-		return err
-	}
-	for i := range objects {
-		if err := factory.Devops().Delete(ctx, objects[i].Id); err != nil && !utilerrors.IsRecordNotFound(err) {
-			return err
-		}
-	}
-	return nil
-}
