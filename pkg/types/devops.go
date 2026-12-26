@@ -16,7 +16,7 @@ limitations under the License.
 
 package types
 
-// DevopsCluster 执行集群：记录安装 Tekton 的集群与命名空间。
+// DevopsCluster 执行集群：记录已登记的集群与命名空间。
 type DevopsCluster struct {
 	Id           int64    `json:"id"`
 	Cluster      string   `json:"cluster"`

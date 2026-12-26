@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package devops 管理执行集群：任何具备 Tekton API 的集群都会被自动添加为执行集群，
+// Package devops 管理执行集群：仅具备 Tekton API 的集群可被添加为执行集群，
 // 供前端按所选集群组装 Tekton proxy API。
 package devops
 
