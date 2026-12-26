@@ -50,9 +50,9 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 		Name:    "DevOps",
 		BaseURL: devopsClustersURL,
 		Entries: []apiregistry.RouteEntry{
-			{Method: "GET", RelativePath: "", Handler: dr.listClusters, Description: "获取 DevOps 集群登记列表"},
-			{Method: "POST", RelativePath: "", Handler: dr.createCluster, Description: "登记 DevOps 集群"},
-			{Method: "DELETE", RelativePath: "/:clusterId", Handler: dr.deleteCluster, Description: "删除 DevOps 集群登记"},
+			{Method: "GET", RelativePath: "", Handler: dr.listClusters, Description: "获取执行集群列表"},
+			{Method: "POST", RelativePath: "", Handler: dr.createCluster, Description: "新增执行集群"},
+			{Method: "DELETE", RelativePath: "/:clusterId", Handler: dr.deleteCluster, Description: "删除执行集群"},
 		},
 	}
 	clustersGroup.Register(ginEngine.Group(devopsClustersURL), dr.c.APIResource())
