@@ -18,7 +18,6 @@ package notify
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -91,54 +90,6 @@ func marshalExtension(v interface{}) string {
 		return ""
 	}
 	return string(raw)
-}
-
-// ResolveTarget 根据渠道类型与投递配置生成中性消息，并校验必填参数。
-func ResolveTarget(channel Channel, cfg ChannelConfig) (*Message, error) {
-	msg := &Message{Channel: channel}
-	switch channel {
-	case ChannelDingTalk:
-		receiver := strings.TrimSpace(cfg.WebhookURL)
-		if receiver == "" {
-			return nil, fmt.Errorf("dingtalk webhook_url is empty")
-		}
-		msg.Receiver = receiver
-		msg.Extension = marshalExtension(DingTalkNotificationExtension{Secret: cfg.Secret})
-		return msg, nil
-	case ChannelWebhook:
-		receiver := strings.TrimSpace(cfg.URL)
-		if receiver == "" {
-			return nil, fmt.Errorf("webhook url is empty")
-		}
-		msg.Receiver = receiver
-		msg.Extension = marshalExtension(WebhookNotificationExtension{Headers: cfg.Headers})
-		return msg, nil
-	case ChannelWeCom:
-		receiver := strings.TrimSpace(cfg.WebhookURL)
-		if receiver == "" {
-			return nil, fmt.Errorf("wecom webhook_url is empty")
-		}
-		msg.Receiver = receiver
-		return msg, nil
-	case ChannelFeishu:
-		receiver := strings.TrimSpace(cfg.WebhookURL)
-		if receiver == "" {
-			return nil, fmt.Errorf("feishu webhook_url is empty")
-		}
-		msg.Receiver = receiver
-		msg.Extension = marshalExtension(FeishuNotificationExtension{Secret: cfg.Secret})
-		return msg, nil
-	case ChannelEmail:
-		to := normalizeEmailReceivers(cfg.To)
-		if len(to) == 0 {
-			return nil, fmt.Errorf("email recipients are empty")
-		}
-		msg.Receiver = strings.Join(to, ",")
-		msg.Extension = marshalExtension(EmailNotificationExtension{EmailID: cfg.EmailID})
-		return msg, nil
-	default:
-		return nil, fmt.Errorf("unsupported notify channel: %s", channel)
-	}
 }
 
 func normalizeEmailReceivers(to []string) []string {

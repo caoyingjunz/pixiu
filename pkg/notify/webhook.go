@@ -17,6 +17,7 @@ limitations under the License.
 package notify
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -29,7 +30,25 @@ type webhookPayload struct {
 	Timestamp string `json:"timestamp"`
 }
 
-func sendWebhook(msg *Message) error {
+type webhookNotifier struct{}
+
+func newWebhookNotifier() Notifier {
+	return &webhookNotifier{}
+}
+
+func (n *webhookNotifier) Resolve(cfg ChannelConfig) (*Message, error) {
+	receiver := strings.TrimSpace(cfg.URL)
+	if receiver == "" {
+		return nil, fmt.Errorf("webhook url is empty")
+	}
+	return &Message{
+		Channel:   ChannelWebhook,
+		Receiver:  receiver,
+		Extension: marshalExtension(WebhookNotificationExtension{Headers: cfg.Headers}),
+	}, nil
+}
+
+func (n *webhookNotifier) Send(ctx context.Context, msg *Message) error {
 	targetURL := strings.TrimSpace(msg.Receiver)
 	if targetURL == "" {
 		return fmt.Errorf("webhook url is empty")
@@ -45,4 +64,8 @@ func sendWebhook(msg *Message) error {
 
 	_, _, err := PostJSON(targetURL, ext.Headers, payload)
 	return err
+}
+
+func (n *webhookNotifier) Ping(ctx context.Context, cfg ChannelConfig) error {
+	return pingVia(n, ctx, cfg)
 }

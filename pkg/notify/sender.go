@@ -19,20 +19,30 @@ package notify
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/caoyingjunz/pixiu/pkg/db"
-	"github.com/caoyingjunz/pixiu/pkg/db/model"
 )
 
-// Sender 统一发送器，供独立通知 API 等调用方复用。
-// factory 仅用于邮件渠道查询 SMTP 配置；其他渠道为无状态发送。
+// Sender 统一发送入口，按渠道从注册表获取对应 Notifier 实现。
 type Sender struct {
-	factory db.ShareDaoFactory
+	registry *Registry
 }
 
 func New(factory db.ShareDaoFactory) *Sender {
-	return &Sender{factory: factory}
+	return NewWithRegistry(NewDefaultRegistry(factory))
+}
+
+func NewWithRegistry(registry *Registry) *Sender {
+	return &Sender{registry: registry}
+}
+
+// ResolveTarget 按渠道解析配置并生成中性消息。
+func (s *Sender) ResolveTarget(channel Channel, cfg ChannelConfig) (*Message, error) {
+	n, err := s.registry.Get(channel)
+	if err != nil {
+		return nil, err
+	}
+	return n.Resolve(cfg)
 }
 
 // Send 按渠道把中性消息投递出去。
@@ -40,63 +50,23 @@ func (s *Sender) Send(ctx context.Context, msg *Message) error {
 	if msg == nil {
 		return fmt.Errorf("notify message is nil")
 	}
-	switch msg.Channel {
-	case ChannelDingTalk:
-		return sendDingTalk(msg)
-	case ChannelWeCom:
-		return sendWeCom(msg)
-	case ChannelFeishu:
-		return sendFeishu(msg)
-	case ChannelWebhook:
-		return sendWebhook(msg)
-	case ChannelEmail:
-		return s.sendEmail(ctx, msg)
-	default:
-		return fmt.Errorf("unsupported notify channel: %s", msg.Channel)
+	n, err := s.registry.Get(msg.Channel)
+	if err != nil {
+		return err
 	}
+	return n.Send(ctx, msg)
 }
 
-// sendEmail 从 emails 表解析 SMTP 配置后逐收件人发送。
-// Extension.EmailID > 0 时按 ID 取指定配置，否则取启用的默认配置。
-func (s *Sender) sendEmail(ctx context.Context, msg *Message) error {
-	if s.factory == nil {
-		return fmt.Errorf("email channel requires a dao factory")
+// Ping 按渠道测试连通性。
+func (s *Sender) Ping(ctx context.Context, channel Channel, cfg ChannelConfig) error {
+	n, err := s.registry.Get(channel)
+	if err != nil {
+		return err
 	}
+	return n.Ping(ctx, cfg)
+}
 
-	var cfg *model.Email
-	var err error
-	ext := parseEmailExtension(msg.Extension)
-	if ext.EmailID > 0 {
-		cfg, err = s.factory.Email().Get(ctx, ext.EmailID)
-		if err != nil {
-			return err
-		}
-		if cfg == nil {
-			return fmt.Errorf("email config(%d) not found", ext.EmailID)
-		}
-		if !cfg.Enabled {
-			return fmt.Errorf("email config(%d) is disabled", ext.EmailID)
-		}
-	} else {
-		cfg, err = s.factory.Email().GetBy(ctx,
-			db.WithEnabled(true), db.WithIsDefault(true), db.WithOrderByDesc())
-		if err != nil {
-			return err
-		}
-		if cfg == nil {
-			return fmt.Errorf("default email configuration not found")
-		}
-	}
-
-	toList := normalizeEmailReceivers(strings.Split(msg.Receiver, ","))
-	if len(toList) == 0 {
-		return fmt.Errorf("email recipient is empty")
-	}
-	// 消息标题即邮件主题；内容即正文。逐收件人发送，任一失败即返回错误交由上层重试。
-	for _, to := range toList {
-		if err = SendMail(cfg, cfg.Password, to, msg.Title, msg.Content); err != nil {
-			return err
-		}
-	}
-	return nil
+// ResolveTarget 按渠道解析配置并生成中性消息（便捷函数）。
+func ResolveTarget(channel Channel, cfg ChannelConfig) (*Message, error) {
+	return New(nil).ResolveTarget(channel, cfg)
 }

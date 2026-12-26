@@ -17,6 +17,7 @@ limitations under the License.
 package notify
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -32,7 +33,25 @@ type feishuResponse struct {
 	Msg  string `json:"msg"`
 }
 
-func sendFeishu(msg *Message) error {
+type feishuNotifier struct{}
+
+func newFeishuNotifier() Notifier {
+	return &feishuNotifier{}
+}
+
+func (n *feishuNotifier) Resolve(cfg ChannelConfig) (*Message, error) {
+	receiver := strings.TrimSpace(cfg.WebhookURL)
+	if receiver == "" {
+		return nil, fmt.Errorf("feishu webhook_url is empty")
+	}
+	return &Message{
+		Channel:   ChannelFeishu,
+		Receiver:  receiver,
+		Extension: marshalExtension(FeishuNotificationExtension{Secret: cfg.Secret}),
+	}, nil
+}
+
+func (n *feishuNotifier) Send(ctx context.Context, msg *Message) error {
 	webhookURL := strings.TrimSpace(msg.Receiver)
 	if webhookURL == "" {
 		return fmt.Errorf("feishu webhook_url is empty")
@@ -69,4 +88,8 @@ func sendFeishu(msg *Message) error {
 		return fmt.Errorf("feishu api error: code=%d msg=%s", resp.Code, resp.Msg)
 	}
 	return nil
+}
+
+func (n *feishuNotifier) Ping(ctx context.Context, cfg ChannelConfig) error {
+	return pingVia(n, ctx, cfg)
 }

@@ -17,6 +17,7 @@ limitations under the License.
 package notify
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -27,7 +28,21 @@ type botResponse struct {
 	ErrMsg  string `json:"errmsg"`
 }
 
-func sendWeCom(msg *Message) error {
+type weComNotifier struct{}
+
+func newWeComNotifier() Notifier {
+	return &weComNotifier{}
+}
+
+func (n *weComNotifier) Resolve(cfg ChannelConfig) (*Message, error) {
+	receiver := strings.TrimSpace(cfg.WebhookURL)
+	if receiver == "" {
+		return nil, fmt.Errorf("wecom webhook_url is empty")
+	}
+	return &Message{Channel: ChannelWeCom, Receiver: receiver}, nil
+}
+
+func (n *weComNotifier) Send(ctx context.Context, msg *Message) error {
 	webhookURL := strings.TrimSpace(msg.Receiver)
 	if webhookURL == "" {
 		return fmt.Errorf("wecom webhook_url is empty")
@@ -53,4 +68,8 @@ func sendWeCom(msg *Message) error {
 		return fmt.Errorf("wecom api error: code=%d msg=%s", resp.ErrCode, resp.ErrMsg)
 	}
 	return nil
+}
+
+func (n *weComNotifier) Ping(ctx context.Context, cfg ChannelConfig) error {
+	return pingVia(n, ctx, cfg)
 }

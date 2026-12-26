@@ -17,6 +17,7 @@ limitations under the License.
 package notify
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,7 +29,25 @@ import (
 	"time"
 )
 
-func sendDingTalk(msg *Message) error {
+type dingTalkNotifier struct{}
+
+func newDingTalkNotifier() Notifier {
+	return &dingTalkNotifier{}
+}
+
+func (n *dingTalkNotifier) Resolve(cfg ChannelConfig) (*Message, error) {
+	receiver := strings.TrimSpace(cfg.WebhookURL)
+	if receiver == "" {
+		return nil, fmt.Errorf("dingtalk webhook_url is empty")
+	}
+	return &Message{
+		Channel:   ChannelDingTalk,
+		Receiver:  receiver,
+		Extension: marshalExtension(DingTalkNotificationExtension{Secret: cfg.Secret}),
+	}, nil
+}
+
+func (n *dingTalkNotifier) Send(ctx context.Context, msg *Message) error {
 	webhookURL := strings.TrimSpace(msg.Receiver)
 	if webhookURL == "" {
 		return fmt.Errorf("dingtalk webhook_url is empty")
@@ -61,6 +80,10 @@ func sendDingTalk(msg *Message) error {
 		return fmt.Errorf("dingtalk api error: code=%d msg=%s", resp.ErrCode, resp.ErrMsg)
 	}
 	return nil
+}
+
+func (n *dingTalkNotifier) Ping(ctx context.Context, cfg ChannelConfig) error {
+	return pingVia(n, ctx, cfg)
 }
 
 // normalizeNewlines 归一化 CRLF 与模板中的字面量 \n。

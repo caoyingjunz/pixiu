@@ -30,17 +30,19 @@ func pingContent() string {
 	return fmt.Sprintf("通知渠道连通性测试 - %s", time.Now().Format("2006-01-02 15:04:05"))
 }
 
-// PingChannel 测试渠道连通性。ctx + factory 用于邮件渠道查询 SMTP 配置；
-// 其他渠道不消费这两个参数，可传 context.Background()/nil。
-func PingChannel(ctx context.Context, factory db.ShareDaoFactory, channel Channel, cfg ChannelConfig) error {
-	if channel == ChannelEmail && factory == nil {
-		return fmt.Errorf("邮件渠道连通性测试需要 dao factory")
-	}
-	msg, err := ResolveTarget(channel, cfg)
+// pingVia 通过渠道实现投递一条测试消息，避免各渠道重复拼装测试内容。
+func pingVia(n Notifier, ctx context.Context, cfg ChannelConfig) error {
+	msg, err := n.Resolve(cfg)
 	if err != nil {
 		return err
 	}
 	msg.Title = pingSubject
 	msg.Content = pingContent()
-	return New(factory).Send(ctx, msg)
+	return n.Send(ctx, msg)
+}
+
+// PingChannel 测试渠道连通性。ctx + factory 供邮件渠道查询 SMTP 配置；
+// 其他渠道不消费这两个参数，可传 context.Background()/nil。
+func PingChannel(ctx context.Context, factory db.ShareDaoFactory, channel Channel, cfg ChannelConfig) error {
+	return New(factory).Ping(ctx, channel, cfg)
 }
