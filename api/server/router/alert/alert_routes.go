@@ -44,10 +44,6 @@ type silenceMeta struct {
 	SilenceId int64 `uri:"silenceId"`
 }
 
-type channelMeta struct {
-	ChannelId int64 `uri:"channelId"`
-}
-
 type notifyMeta struct {
 	NotificationId int64 `uri:"notificationId"`
 }
@@ -276,112 +272,6 @@ func alertAnalyzeError(err error) error {
 	default:
 		return err
 	}
-}
-
-func (r *router) createChannel(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var (
-		req types.CreateAlertChannelRequest
-		err error
-	)
-	if err = httputils.BindCreateRequest(c, &req); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if err = r.c.Alert().Channel().Create(c, &req); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
-}
-
-func (r *router) updateChannel(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var (
-		meta channelMeta
-		req  types.UpdateAlertChannelRequest
-		err  error
-	)
-	if err = httputils.ShouldBindAny(c, &req, &meta, nil); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if err = r.c.Alert().Channel().Update(c, meta.ChannelId, &req); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
-}
-
-func (r *router) deleteChannel(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var (
-		meta channelMeta
-		err  error
-	)
-	if err = httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if err = r.c.Alert().Channel().Delete(c, meta.ChannelId); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
-}
-
-func (r *router) getChannel(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var (
-		meta channelMeta
-		err  error
-	)
-	if err = httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if resp.Result, err = r.c.Alert().Channel().Get(c, meta.ChannelId); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
-}
-
-func (r *router) listChannels(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var (
-		listOption types.ListOptions
-		err        error
-	)
-	if err = httputils.BindListOptionsWithUser(c, &listOption); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if resp.Result, err = r.c.Alert().Channel().List(c, listOption); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
-}
-
-func (r *router) pingChannel(c *gin.Context) {
-	resp := httputils.NewResponse()
-
-	var req types.PingAlertChannelRequest
-	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	if err := r.c.Alert().Channel().Ping(c, &req); err != nil {
-		httputils.SetFailed(c, resp, err)
-		return
-	}
-	httputils.SetSuccess(c, resp)
 }
 
 func (r *router) listNotifications(c *gin.Context) {

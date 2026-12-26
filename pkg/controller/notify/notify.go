@@ -35,6 +35,7 @@ type Getter interface {
 }
 
 type Interface interface {
+	Channel() ChannelInterface
 	Send(ctx context.Context, req *types.SendNotificationRequest) error
 	Ping(ctx context.Context, req *types.PingNotificationChannelRequest) error
 }
@@ -42,10 +43,15 @@ type Interface interface {
 type controller struct {
 	cc      config.Config
 	factory db.ShareDaoFactory
+	channel ChannelInterface
 }
 
 func New(cfg config.Config, f db.ShareDaoFactory) Interface {
-	return &controller{cc: cfg, factory: f}
+	return &controller{cc: cfg, factory: f, channel: newChannelController(f)}
+}
+
+func (c *controller) Channel() ChannelInterface {
+	return c.channel
 }
 
 func toChannelConfig(cfg types.NotificationChannelConfig) basenotify.ChannelConfig {

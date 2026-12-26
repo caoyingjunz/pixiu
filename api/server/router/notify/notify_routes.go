@@ -26,7 +26,14 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
 
-const notifyBaseURL = "/pixiu/notifications"
+const (
+	notifyBaseURL        = "/pixiu/notifications"
+	notifyChannelBaseURL = notifyBaseURL + "/channels"
+)
+
+type channelMeta struct {
+	ChannelId int64 `uri:"channelId"`
+}
 
 type notifyRouter struct {
 	c controller.PixiuInterface
@@ -43,14 +50,27 @@ func (r *notifyRouter) initRoutes(ginEngine *gin.Engine) {
 		Name:    "通知管理",
 		BaseURL: notifyBaseURL,
 		Entries: []apiregistry.RouteEntry{
-			{Method: "POST", RelativePath: "/send", Handler: r.sendNotification, Description: "发送通知"},
-			{Method: "POST", RelativePath: "/ping", Handler: r.pingChannel, Description: "测试通知渠道连通性"},
+			{Method: "POST", RelativePath: "/send", Handler: r.send, Description: "发送通知"},
+			{Method: "POST", RelativePath: "/ping", Handler: r.ping, Description: "通知连通性测试"},
 		},
 	}
 	group.Register(ginEngine.Group(notifyBaseURL), r.c.APIResource())
+
+	channelGroup := &apiregistry.Group{
+		Name:    "通知管理",
+		BaseURL: notifyChannelBaseURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "POST", RelativePath: "", Handler: r.createChannel, Description: "创建通知渠道"},
+			{Method: "PUT", RelativePath: "/:channelId", Handler: r.updateChannel, Description: "更新通知渠道"},
+			{Method: "DELETE", RelativePath: "/:channelId", Handler: r.deleteChannel, Description: "删除通知渠道"},
+			{Method: "GET", RelativePath: "", Handler: r.listChannels, Description: "查看通知渠道列表"},
+			{Method: "GET", RelativePath: "/:channelId", Handler: r.getChannel, Description: "查看通知渠道详情"},
+		},
+	}
+	channelGroup.Register(ginEngine.Group(notifyChannelBaseURL), r.c.APIResource())
 }
 
-func (r *notifyRouter) sendNotification(c *gin.Context) {
+func (r *notifyRouter) send(c *gin.Context) {
 	resp := httputils.NewResponse()
 
 	var req types.SendNotificationRequest
@@ -65,7 +85,7 @@ func (r *notifyRouter) sendNotification(c *gin.Context) {
 	httputils.SetSuccess(c, resp)
 }
 
-func (r *notifyRouter) pingChannel(c *gin.Context) {
+func (r *notifyRouter) ping(c *gin.Context) {
 	resp := httputils.NewResponse()
 
 	var req types.PingNotificationChannelRequest
@@ -77,5 +97,87 @@ func (r *notifyRouter) pingChannel(c *gin.Context) {
 		httputils.SetFailed(c, resp, err)
 		return
 	}
+	httputils.SetSuccess(c, resp)
+}
+
+func (r *notifyRouter) createChannel(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var req types.CreateNotificationChannelRequest
+	if err := httputils.BindCreateRequest(c, &req); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err := r.c.Notify().Channel().Create(c, &req); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.SetSuccess(c, resp)
+}
+
+func (r *notifyRouter) updateChannel(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var (
+		meta channelMeta
+		req  types.UpdateNotificationChannelRequest
+	)
+	if err := httputils.ShouldBindAny(c, &req, &meta, nil); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err := r.c.Notify().Channel().Update(c, meta.ChannelId, &req); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.SetSuccess(c, resp)
+}
+
+func (r *notifyRouter) deleteChannel(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var meta channelMeta
+	if err := httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	if err := r.c.Notify().Channel().Delete(c, meta.ChannelId); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	httputils.SetSuccess(c, resp)
+}
+
+func (r *notifyRouter) getChannel(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var meta channelMeta
+	if err := httputils.ShouldBindAny(c, nil, &meta, nil); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	result, err := r.c.Notify().Channel().Get(c, meta.ChannelId)
+	if err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	resp.Result = result
+	httputils.SetSuccess(c, resp)
+}
+
+func (r *notifyRouter) listChannels(c *gin.Context) {
+	resp := httputils.NewResponse()
+
+	var listOption types.ListOptions
+	if err := httputils.BindListOptionsWithUser(c, &listOption); err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	result, err := r.c.Notify().Channel().List(c, listOption)
+	if err != nil {
+		httputils.SetFailed(c, resp, err)
+		return
+	}
+	resp.Result = result
 	httputils.SetSuccess(c, resp)
 }

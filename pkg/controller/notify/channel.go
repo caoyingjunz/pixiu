@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package channel
+package notify
 
 import (
 	"context"
@@ -24,35 +24,32 @@ import (
 	"k8s.io/klog/v2"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
-	"github.com/caoyingjunz/pixiu/cmd/app/config"
-	"github.com/caoyingjunz/pixiu/pkg/controller/alert/notify"
-	ctrlutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
+	"github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-type Interface interface {
-	Create(ctx context.Context, req *types.CreateAlertChannelRequest) error
-	Update(ctx context.Context, channelId int64, req *types.UpdateAlertChannelRequest) error
+// ChannelInterface 通知渠道配置管理接口。
+type ChannelInterface interface {
+	Create(ctx context.Context, req *types.CreateNotificationChannelRequest) error
+	Update(ctx context.Context, channelId int64, req *types.UpdateNotificationChannelRequest) error
 	Delete(ctx context.Context, channelId int64) error
-	Get(ctx context.Context, channelId int64) (*types.AlertChannel, error)
+	Get(ctx context.Context, channelId int64) (*types.NotificationChannel, error)
 	List(ctx context.Context, listOption types.ListOptions) (interface{}, error)
-	Ping(ctx context.Context, req *types.PingAlertChannelRequest) error
 }
 
-type controller struct {
-	cc      config.Config
+type channelController struct {
 	factory db.ShareDaoFactory
 }
 
-func New(cfg config.Config, f db.ShareDaoFactory) Interface {
-	return &controller{cc: cfg, factory: f}
+func newChannelController(f db.ShareDaoFactory) ChannelInterface {
+	return &channelController{factory: f}
 }
 
-func (c *controller) Create(ctx context.Context, req *types.CreateAlertChannelRequest) error {
-	if err := ctrlutil.CheckAdmin(ctx); err != nil {
+func (c *channelController) Create(ctx context.Context, req *types.CreateNotificationChannelRequest) error {
+	if err := util.CheckAdmin(ctx); err != nil {
 		return err
 	}
 	enabled := true
@@ -60,45 +57,44 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAlertChannelRe
 		enabled = *req.Enabled
 	}
 
-	createdBy, err := ctrlutil.UserNameFromContext(ctx)
+	createdBy, err := util.UserNameFromContext(ctx)
 	if err != nil {
 		return err
 	}
 	_, err = c.factory.Alert().Channel().Create(ctx, &model.AlertChannel{
 		Name:        req.Name,
 		Description: req.Description,
-		ChannelType: req.ChannelType,
+		ChannelType: model.AlertNotifyChannel(req.ChannelType),
 		Config:      req.Config,
 		Enabled:     enabled,
 		CreatedBy:   createdBy,
 		Extension:   req.Extension,
 	})
 	if err != nil {
-		klog.Errorf("failed to create alert channel: %v", err)
+		klog.Errorf("failed to create notification channel: %v", err)
 		return apierrors.ErrServerInternal
 	}
 	return nil
 }
 
-// 更新前置检查：资源存在
-func (c *controller) preUpdate(ctx context.Context, channelId int64) error {
+func (c *channelController) preUpdate(ctx context.Context, channelId int64) error {
 	object, err := c.factory.Alert().Channel().Get(ctx, channelId)
 	if err != nil {
-		klog.Errorf("failed to get alert channel(%d): %v", channelId, err)
+		klog.Errorf("failed to get notification channel(%d): %v", channelId, err)
 		return apierrors.ErrServerInternal
 	}
 	if object == nil {
-		return apierrors.NewError(fmt.Errorf("alert channel not found"), http.StatusNotFound)
+		return apierrors.NewError(fmt.Errorf("notification channel not found"), http.StatusNotFound)
 	}
 	return nil
 }
 
-func (c *controller) Update(ctx context.Context, channelId int64, req *types.UpdateAlertChannelRequest) error {
-	if err := ctrlutil.CheckAdmin(ctx); err != nil {
+func (c *channelController) Update(ctx context.Context, channelId int64, req *types.UpdateNotificationChannelRequest) error {
+	if err := util.CheckAdmin(ctx); err != nil {
 		return err
 	}
 	if err := c.preUpdate(ctx, channelId); err != nil {
-		klog.Errorf("pre-update check failed for alert channel(%d): %v", channelId, err)
+		klog.Errorf("pre-update check failed for notification channel(%d): %v", channelId, err)
 		return err
 	}
 
@@ -110,7 +106,7 @@ func (c *controller) Update(ctx context.Context, channelId int64, req *types.Upd
 		updates["description"] = *req.Description
 	}
 	if req.ChannelType != nil {
-		updates["channel_type"] = *req.ChannelType
+		updates["channel_type"] = model.AlertNotifyChannel(*req.ChannelType)
 	}
 	if req.Config != nil {
 		updates["config"] = *req.Config
@@ -122,50 +118,50 @@ func (c *controller) Update(ctx context.Context, channelId int64, req *types.Upd
 		updates["extension"] = *req.Extension
 	}
 	if len(updates) == 0 {
-		klog.V(2).Infof("alert channel(%d): no fields to update", channelId)
+		klog.V(2).Infof("notification channel(%d): no fields to update", channelId)
 		return apierrors.NewError(fmt.Errorf("no fields to update"), http.StatusBadRequest)
 	}
 	if err := c.factory.Alert().Channel().Update(ctx, channelId, req.ResourceVersion, updates); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
-			return apierrors.NewError(fmt.Errorf("alert channel not found"), http.StatusNotFound)
+			return apierrors.NewError(fmt.Errorf("notification channel not found"), http.StatusNotFound)
 		}
-		klog.Errorf("failed to update alert channel(%d): %v", channelId, err)
+		klog.Errorf("failed to update notification channel(%d): %v", channelId, err)
 		return apierrors.ErrServerInternal
 	}
 	return nil
 }
 
-func (c *controller) Delete(ctx context.Context, channelId int64) error {
-	if err := ctrlutil.CheckAdmin(ctx); err != nil {
+func (c *channelController) Delete(ctx context.Context, channelId int64) error {
+	if err := util.CheckAdmin(ctx); err != nil {
 		return err
 	}
 	if err := c.factory.Alert().Channel().Delete(ctx, channelId); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
-			return apierrors.NewError(fmt.Errorf("alert channel not found"), http.StatusNotFound)
+			return apierrors.NewError(fmt.Errorf("notification channel not found"), http.StatusNotFound)
 		}
-		klog.Errorf("failed to delete alert channel(%d): %v", channelId, err)
+		klog.Errorf("failed to delete notification channel(%d): %v", channelId, err)
 		return apierrors.ErrServerInternal
 	}
 	return nil
 }
 
-func (c *controller) Get(ctx context.Context, channelId int64) (*types.AlertChannel, error) {
-	if err := ctrlutil.CheckAdmin(ctx); err != nil {
+func (c *channelController) Get(ctx context.Context, channelId int64) (*types.NotificationChannel, error) {
+	if err := util.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
 	object, err := c.factory.Alert().Channel().Get(ctx, channelId)
 	if err != nil {
-		klog.Errorf("failed to get alert channel(%d): %v", channelId, err)
+		klog.Errorf("failed to get notification channel(%d): %v", channelId, err)
 		return nil, apierrors.ErrServerInternal
 	}
 	if object == nil {
-		return nil, apierrors.NewError(fmt.Errorf("alert channel not found"), http.StatusNotFound)
+		return nil, apierrors.NewError(fmt.Errorf("notification channel not found"), http.StatusNotFound)
 	}
 	return modelToType(object), nil
 }
 
-func (c *controller) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
-	if err := ctrlutil.CheckAdmin(ctx); err != nil {
+func (c *channelController) List(ctx context.Context, listOption types.ListOptions) (interface{}, error) {
+	if err := util.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
 	listOption.SetDefaultPageOption()
@@ -177,12 +173,12 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 		},
 	}
 
-	opts := buildListOpts(listOption)
+	opts := buildChannelListOpts(listOption)
 
 	var err error
 	pageResult.Total, err = c.factory.Alert().Channel().Count(ctx, opts...)
 	if err != nil {
-		klog.Errorf("failed to count alert channels: %v", err)
+		klog.Errorf("failed to count notification channels: %v", err)
 		pageResult.Message = err.Error()
 	}
 
@@ -195,12 +191,12 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 
 	objects, err := c.factory.Alert().Channel().List(ctx, opts...)
 	if err != nil {
-		klog.Errorf("failed to list alert channels: %v", err)
+		klog.Errorf("failed to list notification channels: %v", err)
 		pageResult.Message = err.Error()
 		return nil, apierrors.ErrServerInternal
 	}
 
-	items := make([]types.AlertChannel, 0, len(objects))
+	items := make([]types.NotificationChannel, 0, len(objects))
 	for i := range objects {
 		items = append(items, *modelToType(&objects[i]))
 	}
@@ -209,21 +205,10 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 	return pageResult, nil
 }
 
-func (c *controller) Ping(ctx context.Context, req *types.PingAlertChannelRequest) error {
-	if err := ctrlutil.CheckAdmin(ctx); err != nil {
-		return err
-	}
-	if err := notify.PingChannel(req.ChannelType, req.Config); err != nil {
-		klog.Errorf("ping channel connectivity failed (type=%d): %v", req.ChannelType, err)
-		return apierrors.NewError(err, http.StatusBadRequest)
-	}
-	return nil
-}
-
-func buildListOpts(opt types.ListOptions) []db.Options {
+func buildChannelListOpts(opt types.ListOptions) []db.Options {
 	opts := []db.Options{
 		db.WithNameLike(opt.NameSelector),
-		db.WithAlertChannelType(opt.ChannelType),
+		db.WithAlertChannelType(model.AlertNotifyChannel(opt.ChannelType)),
 	}
 	if opt.Enabled != nil {
 		opts = append(opts, db.WithEnabled(*opt.Enabled))
@@ -231,11 +216,13 @@ func buildListOpts(opt types.ListOptions) []db.Options {
 	return opts
 }
 
-func modelToType(object *model.AlertChannel) *types.AlertChannel {
-	return &types.AlertChannel{
+func modelToType(object *model.AlertChannel) *types.NotificationChannel {
+	return &types.NotificationChannel{
 		PixiuMeta: types.PixiuMeta{Id: object.Id, ResourceVersion: object.ResourceVersion},
 		TimeMeta:  types.TimeMeta{GmtCreate: object.GmtCreate, GmtModified: object.GmtModified},
-		Name:      object.Name, Description: object.Description, ChannelType: object.ChannelType,
-		Config: object.Config, Enabled: object.Enabled, CreatedBy: object.CreatedBy, Extension: object.Extension,
+		Name:      object.Name, Description: object.Description,
+		ChannelType: types.NotificationChannelType(object.ChannelType),
+		Config:      object.Config, Enabled: object.Enabled,
+		CreatedBy: object.CreatedBy, Extension: object.Extension,
 	}
 }

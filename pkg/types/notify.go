@@ -30,6 +30,53 @@ type NotificationChannelConfig struct {
 	EmailID    int64             `json:"email_id,omitempty"`
 }
 
+// NotificationChannelType 通知渠道类型，取值与渠道配置表一致。
+type NotificationChannelType int
+
+const (
+	NotificationChannelEmail    NotificationChannelType = 1
+	NotificationChannelDingTalk NotificationChannelType = 2
+	NotificationChannelWeCom    NotificationChannelType = 3
+	NotificationChannelWebhook  NotificationChannelType = 4
+	NotificationChannelFeishu   NotificationChannelType = 5
+)
+
+// NotificationChannel 通知渠道配置。
+type NotificationChannel struct {
+	PixiuMeta `json:",inline"`
+	TimeMeta  `json:",inline"`
+
+	Name        string                  `json:"name"`
+	Description string                  `json:"description"`
+	ChannelType NotificationChannelType `json:"channel_type"`
+	Config      string                  `json:"config"`
+	Enabled     bool                    `json:"enabled"`
+	CreatedBy   string                  `json:"created_by"`
+	Extension   string                  `json:"extension"`
+}
+
+// CreateNotificationChannelRequest 创建通知渠道请求。
+type CreateNotificationChannelRequest struct {
+	Name        string                  `json:"name" binding:"required"`
+	Description string                  `json:"description"`
+	ChannelType NotificationChannelType `json:"channel_type" binding:"required"`
+	Config      string                  `json:"config"`
+	Enabled     *bool                   `json:"enabled"`
+	Extension   string                  `json:"extension"`
+}
+
+// UpdateNotificationChannelRequest 更新通知渠道请求。
+type UpdateNotificationChannelRequest struct {
+	PixiuMeta `json:",inline"`
+
+	Name        *string                  `json:"name"`
+	Description *string                  `json:"description"`
+	ChannelType *NotificationChannelType `json:"channel_type"`
+	Config      *string                  `json:"config"`
+	Enabled     *bool                    `json:"enabled"`
+	Extension   *string                  `json:"extension"`
+}
+
 // SendNotificationRequest 独立发送通知请求。
 type SendNotificationRequest struct {
 	Channel string                    `json:"channel" binding:"required"`
