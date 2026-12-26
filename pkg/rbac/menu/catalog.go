@@ -63,21 +63,11 @@ func Catalog() []Definition {
 		// 数据源独立为顶级菜单，与「监控告警」同级；菜单码保持不变，兼容既有 role_menus 绑定
 		{Code: "monitor.datasource", Title: "数据源", Path: "/datasource", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/datasources"}},
 
-		// DevOps：CI/CD 流水线编排 + Tekton 资源只读列表子菜单（数据经通用 kube 代理直连集群，仅管理员可见）
+		// DevOps：执行集群 + 流水线 + 运行记录（仅管理员可见）
 		// 该分组不新增后端控制面与 API，仅注册菜单目录供角色授权与侧栏展示。
 		{Code: "devops", Title: "DevOps", Path: "/devops", Kind: KindDirectory},
-		{Code: "devops.cicd", ParentCode: "devops", Title: "CI/CD 流水线", Path: "/devops/cicd", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.pipelines", ParentCode: "devops", Title: "Pipelines", Path: "/devops/pipelines", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.pipelineruns", ParentCode: "devops", Title: "PipelineRuns", Path: "/devops/pipelineruns", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.pipelineresources", ParentCode: "devops", Title: "PipelineResources", Path: "/devops/pipelineresources", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.tasks", ParentCode: "devops", Title: "Tasks", Path: "/devops/tasks", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.clustertasks", ParentCode: "devops", Title: "ClusterTasks", Path: "/devops/clustertasks", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.taskruns", ParentCode: "devops", Title: "TaskRuns", Path: "/devops/taskruns", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.conditions", ParentCode: "devops", Title: "Conditions", Path: "/devops/conditions", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.eventlisteners", ParentCode: "devops", Title: "EventListeners", Path: "/devops/eventlisteners", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.triggerbindings", ParentCode: "devops", Title: "TriggerBindings", Path: "/devops/triggerbindings", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.clustertriggerbindings", ParentCode: "devops", Title: "ClusterTriggerBindings", Path: "/devops/clustertriggerbindings", Kind: KindMenu, AdminOnly: true},
-		{Code: "devops.triggertemplates", ParentCode: "devops", Title: "TriggerTemplates", Path: "/devops/triggertemplates", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.cicd", ParentCode: "devops", Title: "流水线", Path: "/devops/cicd", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.runs", ParentCode: "devops", Title: "运行记录", Path: "/devops/runs", Kind: KindMenu, AdminOnly: true},
 
 		{Code: "aiops", Title: "AI 运维", Path: "/aiops", Kind: KindDirectory},
 		{Code: "aiops.account", ParentCode: "aiops", Title: "模型配置", Path: "/aiops/account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/accounts"}},
