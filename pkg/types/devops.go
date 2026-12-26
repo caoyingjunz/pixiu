@@ -16,7 +16,7 @@ limitations under the License.
 
 package types
 
-// DevopsCluster DevOps 集群登记：记录安装 Tekton 的集群与命名空间。
+// DevopsCluster 执行集群：记录安装 Tekton 的集群与命名空间。
 type DevopsCluster struct {
 	Id           int64    `json:"id"`
 	Cluster      string   `json:"cluster"`
@@ -28,12 +28,12 @@ type DevopsCluster struct {
 	GmtCreate    string   `json:"gmt_create"`
 }
 
-// ListDevopsClustersResult DevOps 集群登记列表。
+// ListDevopsClustersResult 执行集群列表。
 type ListDevopsClustersResult struct {
 	Items []DevopsCluster `json:"items"`
 }
 
-// CreateDevopsClusterRequest 创建 DevOps 集群登记请求。
+// CreateDevopsClusterRequest 新增执行集群请求。
 type CreateDevopsClusterRequest struct {
 	Cluster      string   `json:"cluster"`
 	Namespace    string   `json:"namespace"`

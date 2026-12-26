@@ -22,20 +22,20 @@ func init() {
 	register(&DevopsCluster{})
 }
 
-// DevopsCluster DevOps 集群登记：任何安装过 Tekton Operator 的集群都会被登记，
-// 登记表非空即代表 DevOps 已启用（登记即启用）。
+// DevopsCluster 执行集群：任何安装过 Tekton Operator 的集群都会被自动添加，
+// 执行集群表非空即代表 DevOps 已启用（添加即启用）。
 type DevopsCluster struct {
 	pixiu.Model
 
 	Cluster   string `gorm:"column:cluster;type:varchar(128);not null;uniqueIndex:uk_devops_clusters_cluster" json:"cluster"`
 	Namespace string `gorm:"column:namespace;type:varchar(128);not null;default:''" json:"namespace"`
-	// Name DevOps 内展示用自定义名称（手动登记可填，非空时全局唯一；自动登记留空）
+	// Name DevOps 内展示用自定义名称（手动添加可填，非空时全局唯一；自动添加留空）
 	Name string `gorm:"column:name;type:varchar(128);not null;default:''" json:"name"`
-	// Description DevOps 集群描述（手动登记可填，非必填）
+	// Description 执行集群描述（手动添加可填，非必填）
 	Description string `gorm:"column:description;type:varchar(512);not null;default:''" json:"description"`
-	// RunNodes 运行节点列表（JSON 数组字符串，手动登记可填，非必填）
+	// RunNodes 运行节点列表（JSON 数组字符串，手动添加可填，非必填）
 	RunNodes string `gorm:"column:run_nodes;type:longtext" json:"run_nodes"`
-	// RunNamespace 运行空间（手动登记必填；自动登记留空）
+	// RunNamespace 运行空间（手动添加必填；自动添加留空）
 	RunNamespace string `gorm:"column:run_namespace;type:varchar(128);not null;default:''" json:"run_namespace"`
 }
 

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package devops 管理 DevOps 集群登记：任何安装 Tekton 的集群都会被登记为 DevOps 集群，
+// Package devops 管理执行集群：任何安装 Tekton 的集群都会被自动添加为执行集群，
 // 供前端按所选集群组装 Tekton proxy API。
 package devops
 
@@ -34,7 +34,7 @@ import (
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// TektonChartName 应用商店中 Tekton Operator chart 名称；安装成功自动记录 DevOps 安装集群。
+// TektonChartName 应用商店中 Tekton Operator chart 名称；安装成功自动记录执行集群。
 const TektonChartName = "tekton-operator"
 
 type Getter interface {
@@ -42,11 +42,11 @@ type Getter interface {
 }
 
 type Interface interface {
-	// ListClusters 列出全部 DevOps 集群登记（所有登录用户可读，用于流水线集群选择）。
+	// ListClusters 列出全部执行集群（所有登录用户可读，用于流水线集群选择）。
 	ListClusters(ctx context.Context) (*types.ListDevopsClustersResult, error)
-	// CreateCluster 手动登记 DevOps 集群（root/admin）。
+	// CreateCluster 手动新增执行集群（root/admin）。
 	CreateCluster(ctx context.Context, req *types.CreateDevopsClusterRequest) (*types.DevopsCluster, error)
-	// DeleteCluster 按 id 删除 DevOps 集群登记（root/admin）。
+	// DeleteCluster 按 id 删除执行集群（root/admin）。
 	DeleteCluster(ctx context.Context, id int64) error
 }
 
@@ -222,7 +222,7 @@ func (c *controller) validateCluster(ctx context.Context, cluster string) error 
 	return nil
 }
 
-// RecordInstall 应用商店安装 Tekton chart 成功后自动登记 DevOps 集群与命名空间（幂等 upsert）。
+// RecordInstall 应用商店安装 Tekton chart 成功后自动添加执行集群与命名空间（幂等 upsert）。
 func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
 	cluster = strings.TrimSpace(cluster)
 	namespace = strings.TrimSpace(namespace)
@@ -235,7 +235,7 @@ func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, nam
 	})
 }
 
-// RecordUninstall 卸载 Tekton chart 成功后移除对应集群命名空间的 DevOps 集群登记（幂等）。
+// RecordUninstall 卸载 Tekton chart 成功后移除对应集群命名空间的执行集群（幂等）。
 func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster, namespace string) error {
 	cluster = strings.TrimSpace(cluster)
 	namespace = strings.TrimSpace(namespace)

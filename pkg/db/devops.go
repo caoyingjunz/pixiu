@@ -27,21 +27,21 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// DevopsInterface DevOps 集群登记持久化 DAO。
+// DevopsInterface 执行集群持久化 DAO。
 type DevopsInterface interface {
-	// ListClusters 列出全部 DevOps 集群登记（按 id 升序）。
+	// ListClusters 列出全部执行集群（按 id 升序）。
 	ListClusters(ctx context.Context) ([]model.DevopsCluster, error)
-	// GetCluster 按 id 读取集群登记；不存在返回 nil, nil。
+	// GetCluster 按 id 读取执行集群；不存在返回 nil, nil。
 	GetCluster(ctx context.Context, id int64) (*model.DevopsCluster, error)
-	// GetClusterByName 按集群名读取集群登记；不存在返回 nil, nil。
+	// GetClusterByName 按集群名读取执行集群；不存在返回 nil, nil。
 	GetClusterByName(ctx context.Context, cluster string) (*model.DevopsCluster, error)
-	// GetClusterByDisplayName 按自定义名称读取集群登记；不存在返回 nil, nil。
+	// GetClusterByDisplayName 按自定义名称读取执行集群；不存在返回 nil, nil。
 	GetClusterByDisplayName(ctx context.Context, name string) (*model.DevopsCluster, error)
-	// UpsertCluster 按集群名写入登记（存在则更新 namespace、gmt_modified，不覆盖 name、description、run_nodes、run_namespace）。
+	// UpsertCluster 按集群名写入执行集群（存在则更新 namespace、gmt_modified，不覆盖 name、description、run_nodes、run_namespace）。
 	UpsertCluster(ctx context.Context, object *model.DevopsCluster) error
-	// DeleteCluster 按 id 删除登记；不存在返回 ErrRecordNotFound。
+	// DeleteCluster 按 id 删除执行集群；不存在返回 ErrRecordNotFound。
 	DeleteCluster(ctx context.Context, id int64) error
-	// DeleteClusterByName 按集群名 + 命名空间删除登记；不存在视为成功（幂等）。
+	// DeleteClusterByName 按集群名 + 命名空间删除执行集群；不存在视为成功（幂等）。
 	DeleteClusterByName(ctx context.Context, cluster, namespace string) error
 }
 
