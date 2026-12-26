@@ -18,15 +18,8 @@ package email
 
 import (
 	"context"
-	"crypto/tls"
-	"encoding/base64"
 	"fmt"
-	"net"
 	"net/http"
-	"net/smtp"
-	"strconv"
-	"strings"
-	"time"
 
 	"k8s.io/klog/v2"
 
@@ -36,6 +29,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
+	basenotify "github.com/caoyingjunz/pixiu/pkg/notify"
 	"github.com/caoyingjunz/pixiu/pkg/types"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
@@ -279,7 +273,7 @@ func (c *controller) TestSend(ctx context.Context, id int64, req *types.TestSend
 		return apierrors.NewError(fmt.Errorf("email not found"), http.StatusNotFound)
 	}
 
-	if err = sendEmail(object, object.Password, req.To); err != nil {
+	if err = basenotify.SendMail(object, object.Password, req.To, "Pixiu 邮件配置测试", buildTestBody()); err != nil {
 		klog.Errorf("failed to send test email via email(%d) to %s: %v", id, req.To, err)
 		return apierrors.NewError(fmt.Errorf("test send email failed: %v", err), http.StatusBadRequest)
 	}
@@ -303,7 +297,7 @@ func (c *controller) TestSendDirect(ctx context.Context, req *types.TestSendEmai
 		FromName:   req.FromName,
 		Encryption: req.Encryption,
 	}
-	if err := sendEmail(cfg, cfg.Password, req.To); err != nil {
+	if err := basenotify.SendMail(cfg, cfg.Password, req.To, "Pixiu 邮件配置测试", buildTestBody()); err != nil {
 		klog.Errorf("failed to send direct test email to %s: %v", req.To, err)
 		return apierrors.NewError(fmt.Errorf("test send email failed: %v", err), http.StatusBadRequest)
 	}
@@ -320,7 +314,7 @@ func (c *controller) Send(ctx context.Context, to, subject, body string) error {
 	if object == nil {
 		return fmt.Errorf("default email configuration not found")
 	}
-	return sendMessage(object, object.Password, to, buildTextMessage(object, to, subject, body))
+	return basenotify.SendMail(object, object.Password, to, subject, body)
 }
 
 func modelToType(object *model.Email) *types.Email {
@@ -348,128 +342,7 @@ func modelToType(object *model.Email) *types.Email {
 	}
 }
 
-// sendEmail 按配置的加密方式发送测试邮件，仅依赖标准库 net/smtp / crypto/tls。
-// encryption 取值约定：ssl/tls 隐式 TLS（465）；starttls 先明文握手再升级 TLS；
-// none 或空值走明文（587/25）。
-func sendEmail(cfg *model.Email, password, to string) error {
-	return sendMessage(cfg, password, to, buildTestMessage(cfg, to))
-}
-
-func sendMessage(cfg *model.Email, password, to string, msg []byte) error {
-	addr := net.JoinHostPort(cfg.SmtpHost, strconv.Itoa(cfg.SmtpPort))
-
-	switch strings.ToLower(cfg.Encryption) {
-	case "ssl", "tls":
-		return sendImplicitTLS(cfg, password, to, addr, msg)
-	case "starttls", "start_tls":
-		return sendStartTLS(cfg, password, to, addr, msg)
-	default:
-		return sendPlain(cfg, password, to, addr, msg)
-	}
-}
-
-func buildTestMessage(cfg *model.Email, to string) []byte {
-	body := "Pixiu 平台邮件服务配置测试：\r\n\r\n如果收到本邮件，说明 SMTP 配置正确可用。"
-	return buildTextMessage(cfg, to, "Pixiu 邮件配置测试", body)
-}
-
-func buildTextMessage(cfg *model.Email, to, subject, body string) []byte {
-	from := cfg.FromEmail
-	fromName := strings.NewReplacer("\r", "", "\n", "").Replace(cfg.FromName)
-	if fromName != "" {
-		from = fmt.Sprintf("%s <%s>", fromName, cfg.FromEmail)
-	}
-	subject = strings.NewReplacer("\r", "", "\n", "").Replace(subject)
-	encodedSubject := "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(subject)) + "?="
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		from, to, encodedSubject, body)
-	return []byte(msg)
-}
-
-func sendPlain(cfg *model.Email, password, to, addr string, msg []byte) error {
-	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
-	client, err := smtp.NewClient(conn, cfg.SmtpHost)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	if cfg.Username != "" {
-		if err = client.Auth(smtp.PlainAuth("", cfg.Username, password, cfg.SmtpHost)); err != nil {
-			return err
-		}
-	}
-	return deliverMail(client, cfg.FromEmail, to, msg)
-}
-
-func sendImplicitTLS(cfg *model.Email, password, to, addr string, msg []byte) error {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: cfg.SmtpHost, MinVersion: tls.VersionTLS12})
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
-
-	client, err := smtp.NewClient(conn, cfg.SmtpHost)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	if cfg.Username != "" {
-		if err = client.Auth(smtp.PlainAuth("", cfg.Username, password, cfg.SmtpHost)); err != nil {
-			return err
-		}
-	}
-	return deliverMail(client, cfg.FromEmail, to, msg)
-}
-
-func sendStartTLS(cfg *model.Email, password, to, addr string, msg []byte) error {
-	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
-
-	client, err := smtp.NewClient(conn, cfg.SmtpHost)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	if err = client.StartTLS(&tls.Config{ServerName: cfg.SmtpHost, MinVersion: tls.VersionTLS12}); err != nil {
-		return err
-	}
-	if cfg.Username != "" {
-		if err = client.Auth(smtp.PlainAuth("", cfg.Username, password, cfg.SmtpHost)); err != nil {
-			return err
-		}
-	}
-	return deliverMail(client, cfg.FromEmail, to, msg)
-}
-
-func deliverMail(client *smtp.Client, from, to string, msg []byte) error {
-	if err := client.Mail(from); err != nil {
-		return err
-	}
-	if err := client.Rcpt(to); err != nil {
-		return err
-	}
-	w, err := client.Data()
-	if err != nil {
-		return err
-	}
-	if _, err = w.Write(msg); err != nil {
-		return err
-	}
-	if err = w.Close(); err != nil {
-		return err
-	}
-	return client.Quit()
+// buildTestBody 返回邮件配置连通性测试的正文。
+func buildTestBody() string {
+	return "Pixiu 平台邮件服务配置测试：\r\n\r\n如果收到本邮件，说明 SMTP 配置正确可用。"
 }

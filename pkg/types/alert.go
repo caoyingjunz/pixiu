@@ -100,19 +100,6 @@ type AlertNotification struct {
 	SentAt      *time.Time                    `json:"sent_at"`
 }
 
-type AlertChannel struct {
-	PixiuMeta `json:",inline"`
-	TimeMeta  `json:",inline"`
-
-	Name        string                   `json:"name"`
-	Description string                   `json:"description"`
-	ChannelType model.AlertNotifyChannel `json:"channel_type"`
-	Config      string                   `json:"config"`
-	Enabled     bool                     `json:"enabled"`
-	CreatedBy   string                   `json:"created_by"`
-	Extension   string                   `json:"extension"`
-}
-
 type AlertSilence struct {
 	PixiuMeta `json:",inline"`
 	TimeMeta  `json:",inline"`
@@ -275,29 +262,4 @@ type UpdateAlertEventStatusRequest struct {
 
 type AnalyzeAlertEventResponse struct {
 	AnalysisResult string `json:"analysis_result"`
-}
-
-type CreateAlertChannelRequest struct {
-	Name        string                   `json:"name" binding:"required"`
-	Description string                   `json:"description"`
-	ChannelType model.AlertNotifyChannel `json:"channel_type" binding:"required"`
-	Config      string                   `json:"config"`
-	Enabled     *bool                    `json:"enabled"`
-	Extension   string                   `json:"extension"`
-}
-
-type UpdateAlertChannelRequest struct {
-	PixiuMeta `json:",inline"`
-
-	Name        *string                   `json:"name"`
-	Description *string                   `json:"description"`
-	ChannelType *model.AlertNotifyChannel `json:"channel_type"`
-	Config      *string                   `json:"config"`
-	Enabled     *bool                     `json:"enabled"`
-	Extension   *string                   `json:"extension"`
-}
-
-type PingAlertChannelRequest struct {
-	ChannelType model.AlertNotifyChannel `json:"channel_type" binding:"required"`
-	Config      string                   `json:"config"`
 }
