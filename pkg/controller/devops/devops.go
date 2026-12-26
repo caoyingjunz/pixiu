@@ -90,7 +90,7 @@ func normalizeRunNodes(nodes []string) []string {
 	return result
 }
 
-func convertCluster(object *model.DevopsCluster) *types.DevopsCluster {
+func modelToType(object *model.DevopsCluster) *types.DevopsCluster {
 	if object == nil {
 		return nil
 	}
@@ -113,7 +113,7 @@ func (c *controller) ListClusters(ctx context.Context) (*types.ListDevopsCluster
 	}
 	items := make([]types.DevopsCluster, 0, len(objects))
 	for i := range objects {
-		items = append(items, *convertCluster(&objects[i]))
+		items = append(items, *modelToType(&objects[i]))
 	}
 	return &types.ListDevopsClustersResult{Items: items}, nil
 }
@@ -195,7 +195,7 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 	if saved == nil {
 		return nil, apierrors.ErrServerInternal
 	}
-	return convertCluster(saved), nil
+	return modelToType(saved), nil
 }
 
 func (c *controller) DeleteCluster(ctx context.Context, id int64) error {
