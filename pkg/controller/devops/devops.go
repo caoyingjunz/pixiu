@@ -178,6 +178,9 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 			return nil, apierrors.NewError(fmt.Errorf("devops cluster run node is too long (max 128)"), http.StatusBadRequest)
 		}
 	}
+	if err := c.validateTektonAPI(ctx, cluster); err != nil {
+		return nil, err
+	}
 	rawRunNodes, err := json.Marshal(runNodes)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
@@ -217,6 +220,18 @@ func (c *controller) validateCluster(ctx context.Context, cluster string) error 
 	}
 	if object == nil {
 		return apierrors.NewError(fmt.Errorf("cluster %s not found", cluster), http.StatusBadRequest)
+	}
+	return nil
+}
+
+// validateTektonAPI 校验集群具备 Tekton API（tekton.dev/v1），仅具备时才允许登记为执行集群。
+func (c *controller) validateTektonAPI(ctx context.Context, cluster string) error {
+	hasTekton, err := HasTektonAPI(ctx, c.factory, cluster)
+	if err != nil {
+		return apierrors.NewError(fmt.Errorf("failed to probe tekton API on cluster %s: %v", cluster, err), http.StatusBadRequest)
+	}
+	if !hasTekton {
+		return apierrors.NewError(fmt.Errorf("cluster %s does not have tekton API (tekton.dev/v1)", cluster), http.StatusBadRequest)
 	}
 	return nil
 }
