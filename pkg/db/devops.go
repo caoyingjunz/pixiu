@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/util/errors"
@@ -29,20 +28,22 @@ import (
 
 // DevopsInterface 执行集群持久化 DAO。
 type DevopsInterface interface {
-	// ListClusters 列出全部执行集群（按 id 升序）。
-	ListClusters(ctx context.Context) ([]model.DevopsCluster, error)
-	// GetCluster 按 id 读取执行集群；不存在返回 nil, nil。
-	GetCluster(ctx context.Context, id int64) (*model.DevopsCluster, error)
-	// GetClusterByName 按集群名读取执行集群；不存在返回 nil, nil。
-	GetClusterByName(ctx context.Context, cluster string) (*model.DevopsCluster, error)
-	// GetClusterByDisplayName 按自定义名称读取执行集群；不存在返回 nil, nil。
-	GetClusterByDisplayName(ctx context.Context, name string) (*model.DevopsCluster, error)
-	// UpsertCluster 按集群名写入执行集群（存在则更新 namespace、gmt_modified，不覆盖 name、description、run_nodes、run_namespace）。
-	UpsertCluster(ctx context.Context, object *model.DevopsCluster) error
-	// DeleteCluster 按 id 删除执行集群；不存在返回 ErrRecordNotFound。
-	DeleteCluster(ctx context.Context, id int64) error
-	// DeleteClusterByName 按集群名 + 命名空间删除执行集群；不存在视为成功（幂等）。
-	DeleteClusterByName(ctx context.Context, cluster, namespace string) error
+	Create(ctx context.Context, object *model.DevopsCluster) (*model.DevopsCluster, error)
+	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
+	Delete(ctx context.Context, id int64) error
+	Get(ctx context.Context, id int64) (*model.DevopsCluster, error)
+	List(ctx context.Context, opts ...Options) ([]model.DevopsCluster, error)
+	Count(ctx context.Context, opts ...Options) (int64, error)
+}
+
+// WithDevopsCluster 按集群名过滤执行集群。
+func WithDevopsCluster(cluster string) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if cluster == "" {
+			return tx
+		}
+		return tx.Where("cluster = ?", cluster)
+	}
 }
 
 type devops struct {
@@ -55,63 +56,33 @@ func newDevops(db *gorm.DB) DevopsInterface {
 
 var _ DevopsInterface = &devops{}
 
-func (d *devops) ListClusters(ctx context.Context) ([]model.DevopsCluster, error) {
-	var objects []model.DevopsCluster
-	if err := d.db.WithContext(ctx).Order("id asc").Find(&objects).Error; err != nil {
-		return nil, err
-	}
-	return objects, nil
-}
-
-func (d *devops) GetCluster(ctx context.Context, id int64) (*model.DevopsCluster, error) {
-	var object model.DevopsCluster
-	if err := d.db.WithContext(ctx).Where("id = ?", id).First(&object).Error; err != nil {
-		if errors.IsRecordNotFound(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &object, nil
-}
-
-func (d *devops) GetClusterByName(ctx context.Context, cluster string) (*model.DevopsCluster, error) {
-	var object model.DevopsCluster
-	if err := d.db.WithContext(ctx).Where("cluster = ?", cluster).First(&object).Error; err != nil {
-		if errors.IsRecordNotFound(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &object, nil
-}
-
-func (d *devops) GetClusterByDisplayName(ctx context.Context, name string) (*model.DevopsCluster, error) {
-	var object model.DevopsCluster
-	if err := d.db.WithContext(ctx).Where("name = ?", name).First(&object).Error; err != nil {
-		if errors.IsRecordNotFound(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &object, nil
-}
-
-func (d *devops) UpsertCluster(ctx context.Context, object *model.DevopsCluster) error {
+func (d *devops) Create(ctx context.Context, object *model.DevopsCluster) (*model.DevopsCluster, error) {
 	now := time.Now()
-	if object.GmtCreate.IsZero() {
-		object.GmtCreate = now
-	}
+	object.GmtCreate = now
 	object.GmtModified = now
-	return d.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "cluster"}},
-		DoUpdates: clause.Assignments(map[string]interface{}{
-			"namespace":    object.Namespace,
-			"gmt_modified": now,
-		}),
-	}).Create(object).Error
+	if err := d.db.WithContext(ctx).Create(object).Error; err != nil {
+		return nil, err
+	}
+	return object, nil
 }
 
-func (d *devops) DeleteCluster(ctx context.Context, id int64) error {
+func (d *devops) Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error {
+	updates["gmt_modified"] = time.Now()
+	updates["resource_version"] = resourceVersion + 1
+	f := d.db.WithContext(ctx).
+		Model(&model.DevopsCluster{}).
+		Where("id = ? and resource_version = ?", id, resourceVersion).
+		Updates(updates)
+	if f.Error != nil {
+		return f.Error
+	}
+	if f.RowsAffected == 0 {
+		return errors.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (d *devops) Delete(ctx context.Context, id int64) error {
 	f := d.db.WithContext(ctx).Where("id = ?", id).Delete(&model.DevopsCluster{})
 	if f.Error != nil {
 		return f.Error
@@ -122,8 +93,37 @@ func (d *devops) DeleteCluster(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (d *devops) DeleteClusterByName(ctx context.Context, cluster, namespace string) error {
-	return d.db.WithContext(ctx).
-		Where("cluster = ? and namespace = ?", cluster, namespace).
-		Delete(&model.DevopsCluster{}).Error
+func (d *devops) Get(ctx context.Context, id int64) (*model.DevopsCluster, error) {
+	var object model.DevopsCluster
+	if err := d.db.WithContext(ctx).Where("id = ?", id).First(&object).Error; err != nil {
+		if errors.IsRecordNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &object, nil
+}
+
+func (d *devops) List(ctx context.Context, opts ...Options) ([]model.DevopsCluster, error) {
+	var objects []model.DevopsCluster
+	tx := d.db.WithContext(ctx)
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	if err := tx.Find(&objects).Error; err != nil {
+		return nil, err
+	}
+	return objects, nil
+}
+
+func (d *devops) Count(ctx context.Context, opts ...Options) (int64, error) {
+	var total int64
+	tx := d.db.WithContext(ctx).Model(&model.DevopsCluster{})
+	for _, opt := range opts {
+		tx = opt(tx)
+	}
+	if err := tx.Count(&total).Error; err != nil {
+		return 0, err
+	}
+	return total, nil
 }

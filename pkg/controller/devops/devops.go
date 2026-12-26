@@ -107,7 +107,7 @@ func modelToType(object *model.DevopsCluster) *types.DevopsCluster {
 }
 
 func (c *controller) ListClusters(ctx context.Context) (*types.ListDevopsClustersResult, error) {
-	objects, err := c.factory.Devops().ListClusters(ctx)
+	objects, err := c.factory.Devops().List(ctx, db.WithOrderByASC())
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -140,22 +140,22 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 	if err := c.validateCluster(ctx, cluster); err != nil {
 		return nil, err
 	}
-	existing, err := c.factory.Devops().GetClusterByName(ctx, cluster)
+	existing, err := c.factory.Devops().List(ctx, db.WithDevopsCluster(cluster))
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
-	if existing != nil {
+	if len(existing) > 0 {
 		return nil, apierrors.NewError(fmt.Errorf("devops cluster %s already exists", cluster), http.StatusConflict)
 	}
 	if name != "" {
 		if utf8.RuneCountInString(name) > 128 {
 			return nil, apierrors.NewError(fmt.Errorf("devops cluster name is too long (max 128)"), http.StatusBadRequest)
 		}
-		dup, err := c.factory.Devops().GetClusterByDisplayName(ctx, name)
+		dup, err := c.factory.Devops().List(ctx, db.WithName(name))
 		if err != nil {
 			return nil, apierrors.ErrServerInternal
 		}
-		if dup != nil {
+		if len(dup) > 0 {
 			return nil, apierrors.NewError(fmt.Errorf("devops cluster name %s already exists", name), http.StatusConflict)
 		}
 	}
@@ -185,14 +185,8 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 		RunNodes:     string(rawRunNodes),
 		RunNamespace: runNamespace,
 	}
-	if err := c.factory.Devops().UpsertCluster(ctx, object); err != nil {
-		return nil, apierrors.ErrServerInternal
-	}
-	saved, err := c.factory.Devops().GetClusterByName(ctx, cluster)
+	saved, err := c.factory.Devops().Create(ctx, object)
 	if err != nil {
-		return nil, apierrors.ErrServerInternal
-	}
-	if saved == nil {
 		return nil, apierrors.ErrServerInternal
 	}
 	return modelToType(saved), nil
@@ -202,7 +196,7 @@ func (c *controller) DeleteCluster(ctx context.Context, id int64) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return err
 	}
-	if err := c.factory.Devops().DeleteCluster(ctx, id); err != nil {
+	if err := c.factory.Devops().Delete(ctx, id); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return apierrors.NewError(fmt.Errorf("devops cluster not found"), http.StatusNotFound)
 		}
@@ -229,10 +223,17 @@ func RecordInstall(ctx context.Context, factory db.ShareDaoFactory, cluster, nam
 	if cluster == "" || namespace == "" {
 		return nil
 	}
-	return factory.Devops().UpsertCluster(ctx, &model.DevopsCluster{
-		Cluster:   cluster,
-		Namespace: namespace,
-	})
+	existing, err := factory.Devops().List(ctx, db.WithDevopsCluster(cluster))
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 {
+		return factory.Devops().Update(ctx, existing[0].Id, existing[0].ResourceVersion, map[string]interface{}{
+			"namespace": namespace,
+		})
+	}
+	_, err = factory.Devops().Create(ctx, &model.DevopsCluster{Cluster: cluster, Namespace: namespace})
+	return err
 }
 
 // RecordUninstall 卸载 Tekton chart 成功后移除对应集群命名空间的执行集群（幂等）。
@@ -242,5 +243,14 @@ func RecordUninstall(ctx context.Context, factory db.ShareDaoFactory, cluster, n
 	if cluster == "" || namespace == "" {
 		return nil
 	}
-	return factory.Devops().DeleteClusterByName(ctx, cluster, namespace)
+	objects, err := factory.Devops().List(ctx, db.WithDevopsCluster(cluster), db.WithNamespace(namespace))
+	if err != nil {
+		return err
+	}
+	for i := range objects {
+		if err := factory.Devops().Delete(ctx, objects[i].Id); err != nil && !utilerrors.IsRecordNotFound(err) {
+			return err
+		}
+	}
+	return nil
 }
