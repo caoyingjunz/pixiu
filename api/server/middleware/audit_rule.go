@@ -103,7 +103,7 @@ var k8sAuditReviewPath = regexp.MustCompile(model.K8sAuditReviewPathPattern)
 func isAuditNoise(path, fullPath string) bool {
 	switch fullPath {
 	case "/pixiu/clusters/ping",
-		"/pixiu/alerts/channels/ping",
+		"/pixiu/notifications/ping",
 		"/pixiu/extension/mysql/ping",
 		"/pixiu/extension/postgres/ping",
 		"/pixiu/extension/redis/ping",
