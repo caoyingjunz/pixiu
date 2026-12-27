@@ -151,13 +151,16 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAgentRequ
 	if old == nil {
 		return apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
 	}
-	if err = ensureAgentWritable(user, old); err != nil {
+	if err = ensureAgentUpdatable(user, old); err != nil {
 		return err
+	}
+	name := strings.TrimSpace(req.Name)
+	if old.Builtin && (name != old.Name || scenario != old.Scenario) {
+		return apierrors.NewError(fmt.Errorf("builtin agent name and scenario cannot be changed"), http.StatusBadRequest)
 	}
 	if err = c.validateModelRef(ctx, user, req.ProviderId, req.AccountId); err != nil {
 		return err
 	}
-	name := strings.TrimSpace(req.Name)
 	if err = c.ensureNameAvailable(ctx, name, req.Id); err != nil {
 		return err
 	}
@@ -205,7 +208,7 @@ func (c *controller) Delete(ctx context.Context, id int64) error {
 	if old == nil {
 		return apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
 	}
-	if err = ensureAgentWritable(user, old); err != nil {
+	if err = ensureAgentDeletable(user, old); err != nil {
 		return err
 	}
 	if err = c.factory.Aiops().Agent().Delete(ctx, id); err != nil {
@@ -519,22 +522,23 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 		if len(existing) > 0 {
 			updates := map[string]interface{}{}
 			// 内置助手默认身份/提示词升级：兼容历次旧版默认开头，且尚未包含新增规则句时同步，避免覆盖用户自定义与重复更新
-			if item.Name == BuiltinAgentAssistant && shouldUpgradeAssistantPrompt(existing[0].SystemPrompt) {
+			if existing[0].Version <= 1 && item.Name == BuiltinAgentAssistant && shouldUpgradeAssistantPrompt(existing[0].SystemPrompt) {
 				updates["system_prompt"] = item.SystemPrompt
 				updates["description"] = item.Description
 			}
 			// 告警分析默认提示词升级：仅当存量仍是旧版默认提示词时同步
-			if item.Name == BuiltinAgentAlertAnalysis &&
+			if existing[0].Version <= 1 && item.Name == BuiltinAgentAlertAnalysis &&
 				strings.Contains(existing[0].SystemPrompt, "输出结构固定为：1) 告警解读") {
 				updates["system_prompt"] = item.SystemPrompt
 			}
 			// 巡检默认提示词升级：改为单集群限定，仅当存量仍是旧版默认提示词时同步
-			if item.Name == BuiltinAgentInspection &&
+			if existing[0].Version <= 1 && item.Name == BuiltinAgentInspection &&
 				strings.Contains(existing[0].SystemPrompt, "巡检开始时先用 list_clusters 确认集群列表，再逐集群检查") {
 				updates["system_prompt"] = item.SystemPrompt
 			}
-			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用
-			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
+			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用，不覆盖已自定义的配置
+			if existing[0].Version <= 1 &&
+				(strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库")) {
 				updates["system_prompt"] = item.SystemPrompt
 			}
 			whitelist := existing[0].ToolsWhitelist
@@ -567,7 +571,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			return fmt.Errorf("check deprecated builtin agent %s: %w", name, err)
 		}
 		for i := range existing {
-			if !existing[i].Builtin || !existing[i].Enabled {
+			if !existing[i].Builtin || !existing[i].Enabled || existing[i].Version > 1 {
 				continue
 			}
 			if err = c.factory.Aiops().Agent().Update(ctx, existing[i].Id, existing[i].ResourceVersion, map[string]interface{}{
@@ -819,10 +823,7 @@ func validateAgentFields(
 	}
 
 	if maxIterations < 0 || maxIterations > maxIterationsLimit {
-		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("max_iterations must be between 1 and %d", maxIterationsLimit), http.StatusBadRequest)
-	}
-	if maxIterations == 0 {
-		maxIterations = defaultMaxIterations
+		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("max_iterations must be between 0 and %d (0 means unlimited)", maxIterationsLimit), http.StatusBadRequest)
 	}
 	if tokenBudget < 0 {
 		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("token_budget must not be negative"), http.StatusBadRequest)
@@ -846,9 +847,22 @@ func canReadAgent(user *model.User, agentObj *model.AiopsAgent) bool {
 	return user.Id == agentObj.UserId || user.Role == model.RoleRoot
 }
 
-func ensureAgentWritable(user *model.User, agentObj *model.AiopsAgent) error {
+func ensureAgentUpdatable(user *model.User, agentObj *model.AiopsAgent) error {
 	if agentObj.Builtin {
-		return apierrors.NewError(fmt.Errorf("builtin agent cannot be modified"), http.StatusForbidden)
+		if user.Role != model.RoleRoot && user.Role != model.RoleAdmin {
+			return apierrors.NewError(fmt.Errorf("builtin agent can only be modified by administrators"), http.StatusForbidden)
+		}
+		return nil
+	}
+	if user.Role != model.RoleRoot && user.Id != agentObj.UserId {
+		return apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
+	}
+	return nil
+}
+
+func ensureAgentDeletable(user *model.User, agentObj *model.AiopsAgent) error {
+	if agentObj.Builtin {
+		return apierrors.NewError(fmt.Errorf("builtin agent cannot be deleted"), http.StatusForbidden)
 	}
 	if user.Role != model.RoleRoot && user.Id != agentObj.UserId {
 		return apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
