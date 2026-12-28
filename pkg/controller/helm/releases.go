@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
@@ -33,6 +34,10 @@ import (
 
 	"github.com/caoyingjunz/pixiu/pkg/types"
 )
+
+// defaultHelmTimeout 是应用商店安装/升级/卸载的等待超时。
+// 需覆盖 CRD Established、operator/webhook Deployment Ready 以及 post-install hook 执行。
+const defaultHelmTimeout = 10 * time.Minute
 
 type ReleaseInterface interface {
 	Install(ctx context.Context, form *types.Release) (*release.Release, error)
@@ -87,6 +92,12 @@ func (r *Releases) Install(ctx context.Context, form *types.Release) (*release.R
 	client.DryRun = form.Preview
 	if client.DryRun {
 		client.Description = "server"
+	} else {
+		// 等待资源（含 CRD Established 与 webhook Deployment）就绪后再执行 post-install hook，
+		// 失败自动回滚，避免留下半安装状态导致卸载/重装时 CRD 卡 Terminating。
+		client.Wait = true
+		client.Atomic = true
+		client.Timeout = defaultHelmTimeout
 	}
 	chart, err := r.locateChart(client.ChartPathOptions, form.Chart, r.settings)
 	if err != nil {
@@ -101,6 +112,9 @@ func (r *Releases) Install(ctx context.Context, form *types.Release) (*release.R
 
 func (r *Releases) Uninstall(ctx context.Context, name string) (*release.UninstallReleaseResponse, error) {
 	client := action.NewUninstall(r.actionConfig)
+	// 等待资源真正删除完成，避免 CRD 卡 Terminating 时误导为卸载成功、重装时再暴露异常。
+	client.Wait = true
+	client.Timeout = defaultHelmTimeout
 	return client.Run(name)
 }
 
@@ -111,6 +125,10 @@ func (r *Releases) Upgrade(ctx context.Context, form *types.Release) (*release.R
 	client.DryRun = form.Preview
 	if client.DryRun {
 		client.Description = "server"
+	} else {
+		client.Wait = true
+		client.Atomic = true
+		client.Timeout = defaultHelmTimeout
 	}
 
 	chart, err := r.locateChart(client.ChartPathOptions, form.Chart, r.settings)
