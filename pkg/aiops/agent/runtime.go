@@ -44,7 +44,6 @@ import (
 )
 
 const (
-	defaultMaxIterations   = 15
 	maxIterationsLimit     = 50
 	defaultTimeoutSeconds  = 300
 	defaultApprovalTimeout = 10 * time.Minute
@@ -314,8 +313,8 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 	}
 
 	maxIterations := agentObj.MaxIterations
-	if maxIterations <= 0 {
-		maxIterations = defaultMaxIterations
+	if maxIterations < 0 {
+		maxIterations = 0
 	}
 	if maxIterations > maxIterationsLimit {
 		maxIterations = maxIterationsLimit
@@ -427,8 +426,8 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 	execute := func() (*runOutcome, error) {
 		// ReAct = Reasoning（推理）+ Acting（行动）
 		// 这是 Agent Runtime 的 ReAct 主循环：每一轮迭代 = 一次「模型思考决策（可能调工具）→ 执行工具 → 把结果回灌上下文」
-		// 最多循环 maxIterations（默认 15）轮
-		for iteration := 1; iteration <= maxIterations; iteration++ {
+		// 最多循环 maxIterations（0 表示不限制，由超时控制）轮
+		for iteration := 1; maxIterations == 0 || iteration <= maxIterations; iteration++ {
 			if err := runCtx.Err(); err != nil {
 				return nil, err
 			}
@@ -501,7 +500,7 @@ func (r *Runtime) Run(ctx context.Context, req *RunRequest) (*RunResult, error) 
 				})
 			}
 
-			if iteration == maxIterations {
+			if maxIterations > 0 && iteration == maxIterations {
 				return nil, fmt.Errorf("agent exceeded max iterations (%d) without final answer", maxIterations)
 			}
 			reflectPayload, _ := json.Marshal(map[string]any{
