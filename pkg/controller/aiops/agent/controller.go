@@ -97,7 +97,7 @@ func (c *controller) Create(ctx context.Context, req *types.CreateAiopsAgentRequ
 	if err != nil {
 		return err
 	}
-	if err = c.validateModelRef(ctx, user, req.ProviderId, req.AccountId); err != nil {
+	if err = c.validateModelRef(ctx, req.ProviderId, req.AccountId); err != nil {
 		return err
 	}
 	name := strings.TrimSpace(req.Name)
@@ -154,7 +154,7 @@ func (c *controller) Update(ctx context.Context, req *types.UpdateAiopsAgentRequ
 	if err = ensureAgentWritable(user, old); err != nil {
 		return err
 	}
-	if err = c.validateModelRef(ctx, user, req.ProviderId, req.AccountId); err != nil {
+	if err = c.validateModelRef(ctx, req.ProviderId, req.AccountId); err != nil {
 		return err
 	}
 	name := strings.TrimSpace(req.Name)
@@ -595,7 +595,17 @@ func (c *controller) resolveAccount(
 	requireOwner bool,
 ) (*model.AiopsAccount, *model.AiopsProvider, error) {
 	if accountId == 0 {
-		accounts, err := c.factory.Aiops().Account().List(ctx, db.WithUser(user.Id))
+		opts := []db.Options{db.WithUser(user.Id)}
+		if user.Role != model.RoleRoot {
+			// 资源级授权：非超管叠加角色 scope 授权的 account id
+			authorizedAccountIDs, authErr := controllerutil.AuthorizedResourceIDs(ctx, c.factory, types.ResourceTypeAccount)
+			if authErr != nil {
+				klog.Errorf("failed to list authorized account ids: %v", authErr)
+				return nil, nil, apierrors.ErrServerInternal
+			}
+			opts = []db.Options{db.WithUserOrResourceIDs(user.Id, authorizedAccountIDs)}
+		}
+		accounts, err := c.factory.Aiops().Account().List(ctx, opts...)
 		if err != nil {
 			klog.Errorf("failed to list ai accounts for user(%d): %v", user.Id, err)
 			return nil, nil, apierrors.ErrServerInternal
@@ -621,8 +631,10 @@ func (c *controller) resolveAccount(
 	if account == nil {
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
 	}
-	if requireOwner && account.UserId != user.Id && user.Role != model.RoleRoot {
-		return nil, nil, apierrors.NewError(fmt.Errorf("ai account is not accessible"), http.StatusForbidden)
+	if requireOwner {
+		if err = controllerutil.CheckResourceAccess(ctx, c.factory, account.UserId, types.ResourceTypeAccount, accountId); err != nil {
+			return nil, nil, err
+		}
 	}
 	provider, err := c.factory.Aiops().Provider().Get(ctx, account.ProviderId)
 	if err != nil {
@@ -693,7 +705,7 @@ func (c *controller) resolveBuiltinAccount(
 	return account, provider, nil
 }
 
-func (c *controller) validateModelRef(ctx context.Context, user *model.User, providerId, accountId int64) error {
+func (c *controller) validateModelRef(ctx context.Context, providerId, accountId int64) error {
 	if providerId < 0 || accountId < 0 {
 		return apierrors.NewError(fmt.Errorf("invalid model reference"), http.StatusBadRequest)
 	}
@@ -716,8 +728,8 @@ func (c *controller) validateModelRef(ctx context.Context, user *model.User, pro
 		if account == nil {
 			return apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusBadRequest)
 		}
-		if account.UserId != user.Id && user.Role != model.RoleRoot {
-			return apierrors.NewError(fmt.Errorf("ai account is not accessible"), http.StatusForbidden)
+		if err = controllerutil.CheckResourceAccess(ctx, c.factory, account.UserId, types.ResourceTypeAccount, accountId); err != nil {
+			return err
 		}
 	}
 	return nil
