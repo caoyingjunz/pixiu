@@ -106,7 +106,7 @@ func (c *controller) preUpdate(ctx context.Context, req *types.UpdateAiopsAccoun
 	if old == nil {
 		return apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
 	}
-	if err = ensureAccountOwner(ctx, old); err != nil {
+	if err = controllerutil.CheckResourceAccess(ctx, c.factory, old.UserId, types.ResourceTypeAccount, old.Id); err != nil {
 		return err
 	}
 	return nil
@@ -172,7 +172,7 @@ func (c *controller) Get(ctx context.Context, id int64) (*types.AiopsAccount, er
 	if object == nil {
 		return nil, apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
 	}
-	if err = ensureAccountOwner(ctx, object); err != nil {
+	if err = controllerutil.CheckResourceAccess(ctx, c.factory, object.UserId, types.ResourceTypeAccount, object.Id); err != nil {
 		return nil, err
 	}
 	return modelToType(object, c.cipher), nil
@@ -261,17 +261,6 @@ func modelToType(object *model.AiopsAccount, cipher *encryptutil.Cipher) *types.
 		}
 	}
 	return result
-}
-
-func ensureAccountOwner(ctx context.Context, object *model.AiopsAccount) error {
-	userId, err := httputils.GetUserIdFromContext(ctx)
-	if err != nil {
-		return apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
-	}
-	if object == nil || object.UserId != userId {
-		return apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
-	}
-	return nil
 }
 
 // maskAPIKey 对 AI 账号 api_key 做返回侧脱敏：

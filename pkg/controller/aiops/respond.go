@@ -36,6 +36,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/aiops/llm"
 	agentctrl "github.com/caoyingjunz/pixiu/pkg/controller/aiops/agent"
 	"github.com/caoyingjunz/pixiu/pkg/controller/aiops/history"
+	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
@@ -277,12 +278,8 @@ func (c *controller) getAccountProvider(ctx context.Context, accountId int64) (*
 	if account == nil {
 		return nil, nil, apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
 	}
-	userId, err := httputils.GetUserIdFromContext(ctx)
-	if err != nil {
-		return nil, nil, apierrors.NewError(fmt.Errorf("failed to get current user"), http.StatusUnauthorized)
-	}
-	if account.UserId != userId {
-		return nil, nil, apierrors.NewError(fmt.Errorf("ai account not found"), http.StatusNotFound)
+	if err = controllerutil.CheckResourceAccess(ctx, c.factory, account.UserId, types.ResourceTypeAccount, accountId); err != nil {
+		return nil, nil, err
 	}
 	// Account Get already preloads the Provider association.
 	provider := account.Provider
