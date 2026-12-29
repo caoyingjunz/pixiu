@@ -448,9 +448,8 @@ func (c *controller) GetRun(ctx context.Context, runId int64) (*types.AiopsAgent
 }
 
 // EnsureBuiltin seeds the builtin scenario agents (assistant, inspection,
-// alert_analysis, rca). Existing rows are left untouched so user customizations
-// of enabled/policy fields survive restarts. Deprecated builtin agents
-// (change_analysis, capacity) are disabled in place while their history stays.
+// alert_analysis, rca). Existing rows only sync system_prompt when the default
+// prompt in code differs; all other fields are left untouched.
 func (c *controller) EnsureBuiltin(ctx context.Context) error {
 	builtins := []model.AiopsAgent{
 		{
@@ -518,18 +517,6 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 		}
 		if len(existing) > 0 {
 			updates := builtinPromptUpdates(&existing[0], item)
-			whitelist := existing[0].ToolsWhitelist
-			if strings.Contains(whitelist, `"search_runbook"`) {
-				whitelist = strings.ReplaceAll(whitelist, `,"search_runbook"`, "")
-				whitelist = strings.ReplaceAll(whitelist, `"search_runbook",`, "")
-				whitelist = strings.ReplaceAll(whitelist, `"search_runbook"`, "")
-				updates["tools_whitelist"] = whitelist
-			}
-			// 日志数据源查询工具上线：已包含 get_pod_logs 的内置智能体补充 query_logs 白名单
-			if strings.Contains(whitelist, `"get_pod_logs"`) && !strings.Contains(whitelist, `"query_logs"`) {
-				whitelist = strings.Replace(whitelist, `"get_pod_logs"`, `"get_pod_logs","query_logs"`, 1)
-				updates["tools_whitelist"] = whitelist
-			}
 			if len(updates) > 0 {
 				if err = c.factory.Aiops().Agent().Update(ctx, existing[0].Id, existing[0].ResourceVersion, updates); err != nil {
 					return fmt.Errorf("update builtin agent %s: %w", item.Name, err)
@@ -539,23 +526,6 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 		}
 		if _, err = c.factory.Aiops().Agent().Create(ctx, &item); err != nil {
 			return fmt.Errorf("create builtin agent %s: %w", item.Name, err)
-		}
-	}
-	// 已下线的内置智能体（change_analysis / capacity）：仅禁用内置记录，保留历史运行记录
-	for _, name := range []string{"change_analysis", "capacity"} {
-		existing, err := c.factory.Aiops().Agent().List(ctx, db.WithName(name))
-		if err != nil {
-			return fmt.Errorf("check deprecated builtin agent %s: %w", name, err)
-		}
-		for i := range existing {
-			if !existing[i].Builtin || !existing[i].Enabled {
-				continue
-			}
-			if err = c.factory.Aiops().Agent().Update(ctx, existing[i].Id, existing[i].ResourceVersion, map[string]interface{}{
-				"enabled": false,
-			}); err != nil {
-				return fmt.Errorf("disable deprecated builtin agent %s: %w", name, err)
-			}
 		}
 	}
 	return nil
