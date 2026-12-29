@@ -18,6 +18,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -512,31 +514,14 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 	}
 	for i := range builtins {
 		item := builtins[i]
+		promptHash := defaultPromptHash(item.SystemPrompt)
+		item.DefaultPromptHash = promptHash
 		existing, err := c.factory.Aiops().Agent().List(ctx, db.WithName(item.Name))
 		if err != nil {
 			return fmt.Errorf("check builtin agent %s: %w", item.Name, err)
 		}
 		if len(existing) > 0 {
-			updates := map[string]interface{}{}
-			// 内置助手默认身份/提示词升级：兼容历次旧版默认开头，且尚未包含新增规则句时同步，避免覆盖用户自定义与重复更新
-			if item.Name == BuiltinAgentAssistant && shouldUpgradeAssistantPrompt(existing[0].SystemPrompt) {
-				updates["system_prompt"] = item.SystemPrompt
-				updates["description"] = item.Description
-			}
-			// 告警分析默认提示词升级：仅当存量仍是旧版默认提示词时同步
-			if item.Name == BuiltinAgentAlertAnalysis &&
-				strings.Contains(existing[0].SystemPrompt, "输出结构固定为：1) 告警解读") {
-				updates["system_prompt"] = item.SystemPrompt
-			}
-			// 巡检默认提示词升级：改为单集群限定，仅当存量仍是旧版默认提示词时同步
-			if item.Name == BuiltinAgentInspection &&
-				strings.Contains(existing[0].SystemPrompt, "巡检开始时先用 list_clusters 确认集群列表，再逐集群检查") {
-				updates["system_prompt"] = item.SystemPrompt
-			}
-			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用
-			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
-				updates["system_prompt"] = item.SystemPrompt
-			}
+			updates := builtinPromptUpdates(&existing[0], item, promptHash)
 			whitelist := existing[0].ToolsWhitelist
 			if strings.Contains(whitelist, `"search_runbook"`) {
 				whitelist = strings.ReplaceAll(whitelist, `,"search_runbook"`, "")
@@ -589,6 +574,47 @@ func shouldUpgradeAssistantPrompt(prompt string) bool {
 	return strings.Contains(prompt, "你是 Pixiu 平台里的中文 Kubernetes 运维助手") ||
 		strings.Contains(prompt, "你是 Pixiu 容器平台的智能小助") ||
 		strings.Contains(prompt, "你是 Pixiu 容器平台的智能助手，名字叫小P，负责直接排查、定位和给出修复建议。")
+}
+
+// shouldUpgradeLegacyPrompt 判断存量内置智能体提示词是否仍为旧版默认提示词（仅用于尚无默认提示词哈希的历史记录）。
+func shouldUpgradeLegacyPrompt(name, prompt string) bool {
+	if strings.Contains(prompt, "search_runbook") || strings.Contains(prompt, "知识库") {
+		return true
+	}
+	switch name {
+	case BuiltinAgentAssistant:
+		return shouldUpgradeAssistantPrompt(prompt)
+	case BuiltinAgentAlertAnalysis:
+		return strings.Contains(prompt, "输出结构固定为：1) 告警解读")
+	case BuiltinAgentInspection:
+		return strings.Contains(prompt, "巡检开始时先用 list_clusters 确认集群列表，再逐集群检查")
+	}
+	return false
+}
+
+// defaultPromptHash 计算内置智能体默认提示词的 SHA-256 哈希。
+func defaultPromptHash(prompt string) string {
+	sum := sha256.Sum256([]byte(prompt))
+	return hex.EncodeToString(sum[:])
+}
+
+// builtinPromptUpdates 计算内置智能体提示词需要同步的更新项：
+// 代码内默认提示词哈希与库中记录不一致（代码有改动）时，重启同步默认提示词到库；
+// 哈希未变化时保留管理员自定义的提示词；尚无哈希的历史记录先按旧版默认提示词规则升级一次并补齐哈希基线。
+func builtinPromptUpdates(old *model.AiopsAgent, item model.AiopsAgent, promptHash string) map[string]interface{} {
+	updates := map[string]interface{}{}
+	promptChanged := old.DefaultPromptHash != "" && old.DefaultPromptHash != promptHash
+	legacyUpgrade := old.DefaultPromptHash == "" && shouldUpgradeLegacyPrompt(item.Name, old.SystemPrompt)
+	if promptChanged || legacyUpgrade {
+		updates["system_prompt"] = item.SystemPrompt
+		if item.Name == BuiltinAgentAssistant {
+			updates["description"] = item.Description
+		}
+	}
+	if old.DefaultPromptHash != promptHash {
+		updates["default_prompt_hash"] = promptHash
+	}
+	return updates
 }
 
 // RunBuiltin executes a builtin scenario agent on behalf of the platform

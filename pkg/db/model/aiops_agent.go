@@ -78,6 +78,8 @@ type AiopsAgent struct {
 	Builtin        bool   `gorm:"column:builtin;not null;default:false" json:"builtin"`
 	Enabled        bool   `gorm:"column:enabled;not null;default:true" json:"enabled"`
 	UserId         int64  `gorm:"column:user_id;not null;default:0;index:idx_aiops_agents_user_id" json:"user_id"`
+	// DefaultPromptHash 记录最近一次同步到库的代码默认提示词哈希，用于重启时检测代码默认提示词是否变更
+	DefaultPromptHash string `gorm:"column:default_prompt_hash;type:varchar(64);not null;default:''" json:"default_prompt_hash"`
 }
 
 func (AiopsAgent) TableName() string {
