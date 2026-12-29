@@ -26,8 +26,10 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// DevopsInterface 执行集群持久化 DAO。
+// DevopsInterface DevOps 持久化 DAO。
 type DevopsInterface interface {
+	Group() DevopsGroupInterface
+
 	Create(ctx context.Context, object *model.DevopsCluster) (*model.DevopsCluster, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
 	Delete(ctx context.Context, id int64) error
@@ -53,6 +55,8 @@ type devops struct {
 func newDevops(db *gorm.DB) DevopsInterface {
 	return &devops{db: db}
 }
+
+func (d *devops) Group() DevopsGroupInterface { return newDevopsGroup(d.db) }
 
 var _ DevopsInterface = &devops{}
 

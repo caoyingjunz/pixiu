@@ -65,7 +65,7 @@ func normalizeGroupFields(reqName, reqDescription string) (string, string, error
 }
 
 func (c *controller) ListGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error) {
-	objects, err := c.factory.DevopsGroup().List(ctx, db.WithOrderByASC())
+	objects, err := c.factory.Devops().Group().List(ctx, db.WithOrderByASC())
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -87,7 +87,7 @@ func (c *controller) CreateGroup(ctx context.Context, req *types.CreateDevopsGro
 	if err != nil {
 		return nil, err
 	}
-	dup, err := c.factory.DevopsGroup().List(ctx, db.WithName(name))
+	dup, err := c.factory.Devops().Group().List(ctx, db.WithName(name))
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -98,7 +98,7 @@ func (c *controller) CreateGroup(ctx context.Context, req *types.CreateDevopsGro
 		Name:        name,
 		Description: description,
 	}
-	saved, err := c.factory.DevopsGroup().Create(ctx, object)
+	saved, err := c.factory.Devops().Group().Create(ctx, object)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -116,14 +116,14 @@ func (c *controller) UpdateGroup(ctx context.Context, id int64, req *types.Updat
 	if err != nil {
 		return nil, err
 	}
-	existing, err := c.factory.DevopsGroup().Get(ctx, id)
+	existing, err := c.factory.Devops().Group().Get(ctx, id)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
 	if existing == nil {
 		return nil, apierrors.NewError(fmt.Errorf("分组不存在"), http.StatusNotFound)
 	}
-	dup, err := c.factory.DevopsGroup().List(ctx, db.WithName(name))
+	dup, err := c.factory.Devops().Group().List(ctx, db.WithName(name))
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -136,13 +136,13 @@ func (c *controller) UpdateGroup(ctx context.Context, id int64, req *types.Updat
 		"name":        name,
 		"description": description,
 	}
-	if err := c.factory.DevopsGroup().Update(ctx, id, existing.ResourceVersion, updates); err != nil {
+	if err := c.factory.Devops().Group().Update(ctx, id, existing.ResourceVersion, updates); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return nil, apierrors.NewError(fmt.Errorf("分组已被修改，请刷新后重试"), http.StatusConflict)
 		}
 		return nil, apierrors.ErrServerInternal
 	}
-	updated, err := c.factory.DevopsGroup().Get(ctx, id)
+	updated, err := c.factory.Devops().Group().Get(ctx, id)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -156,7 +156,7 @@ func (c *controller) DeleteGroup(ctx context.Context, id int64) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return err
 	}
-	if err := c.factory.DevopsGroup().Delete(ctx, id); err != nil {
+	if err := c.factory.Devops().Group().Delete(ctx, id); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return apierrors.NewError(fmt.Errorf("分组不存在"), http.StatusNotFound)
 		}
