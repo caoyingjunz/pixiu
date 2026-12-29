@@ -45,6 +45,7 @@ type ShareDaoFactory interface {
 	Upgrade() UpgradeInterface
 	Access() AccessInterface
 	Devops() DevopsInterface
+	DevopsPipelineGroup() DevopsPipelineGroupInterface
 
 	// Transaction 在单库事务中执行 fn，fn 内应使用传入的 factory 访问 DAO。
 	Transaction(ctx context.Context, fn func(ShareDaoFactory) error) error
@@ -78,6 +79,9 @@ func (f *shareDaoFactory) Backup() BackupInterface   { return newBackup(f.db) }
 func (f *shareDaoFactory) Upgrade() UpgradeInterface { return newUpgrade(f.db) }
 func (f *shareDaoFactory) Access() AccessInterface   { return newAccess(f.db) }
 func (f *shareDaoFactory) Devops() DevopsInterface   { return newDevops(f.db) }
+func (f *shareDaoFactory) DevopsPipelineGroup() DevopsPipelineGroupInterface {
+	return newDevopsPipelineGroup(f.db)
+}
 
 func (f *shareDaoFactory) Transaction(ctx context.Context, fn func(ShareDaoFactory) error) error {
 	return f.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
