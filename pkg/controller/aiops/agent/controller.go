@@ -262,7 +262,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 		return nil, apierrors.ErrServerInternal
 	}
 	offset := (listOption.Page - 1) * listOption.Limit
-	opts = append(opts, db.WithModifyOrderByDesc(), db.WithOffset(offset), db.WithLimit(listOption.Limit))
+	opts = append(opts, db.WithCreateOrderByDesc(), db.WithOffset(offset), db.WithLimit(listOption.Limit))
 	objects, err := c.factory.Aiops().Agent().List(ctx, opts...)
 	if err != nil {
 		klog.Errorf("failed to list aiops agents: %v", err)
@@ -448,9 +448,8 @@ func (c *controller) GetRun(ctx context.Context, runId int64) (*types.AiopsAgent
 }
 
 // EnsureBuiltin seeds the builtin scenario agents (assistant, inspection,
-// alert_analysis, rca). Existing rows are left untouched so user customizations
-// of enabled/policy fields survive restarts. Deprecated builtin agents
-// (change_analysis, capacity) are disabled in place while their history stays.
+// alert_analysis, rca). Existing rows only sync system_prompt when the default
+// prompt in code differs; all other fields are left untouched.
 func (c *controller) EnsureBuiltin(ctx context.Context) error {
 	builtins := []model.AiopsAgent{
 		{
@@ -517,38 +516,7 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			return fmt.Errorf("check builtin agent %s: %w", item.Name, err)
 		}
 		if len(existing) > 0 {
-			updates := map[string]interface{}{}
-			// 内置助手默认身份/提示词升级：兼容历次旧版默认开头，且尚未包含新增规则句时同步，避免覆盖用户自定义与重复更新
-			if item.Name == BuiltinAgentAssistant && shouldUpgradeAssistantPrompt(existing[0].SystemPrompt) {
-				updates["system_prompt"] = item.SystemPrompt
-				updates["description"] = item.Description
-			}
-			// 告警分析默认提示词升级：仅当存量仍是旧版默认提示词时同步
-			if item.Name == BuiltinAgentAlertAnalysis &&
-				strings.Contains(existing[0].SystemPrompt, "输出结构固定为：1) 告警解读") {
-				updates["system_prompt"] = item.SystemPrompt
-			}
-			// 巡检默认提示词升级：改为单集群限定，仅当存量仍是旧版默认提示词时同步
-			if item.Name == BuiltinAgentInspection &&
-				strings.Contains(existing[0].SystemPrompt, "巡检开始时先用 list_clusters 确认集群列表，再逐集群检查") {
-				updates["system_prompt"] = item.SystemPrompt
-			}
-			// 知识库已下线：清理内置智能体存量提示词/白名单中的 search_runbook 与知识库引用
-			if strings.Contains(existing[0].SystemPrompt, "search_runbook") || strings.Contains(existing[0].SystemPrompt, "知识库") {
-				updates["system_prompt"] = item.SystemPrompt
-			}
-			whitelist := existing[0].ToolsWhitelist
-			if strings.Contains(whitelist, `"search_runbook"`) {
-				whitelist = strings.ReplaceAll(whitelist, `,"search_runbook"`, "")
-				whitelist = strings.ReplaceAll(whitelist, `"search_runbook",`, "")
-				whitelist = strings.ReplaceAll(whitelist, `"search_runbook"`, "")
-				updates["tools_whitelist"] = whitelist
-			}
-			// 日志数据源查询工具上线：已包含 get_pod_logs 的内置智能体补充 query_logs 白名单
-			if strings.Contains(whitelist, `"get_pod_logs"`) && !strings.Contains(whitelist, `"query_logs"`) {
-				whitelist = strings.Replace(whitelist, `"get_pod_logs"`, `"get_pod_logs","query_logs"`, 1)
-				updates["tools_whitelist"] = whitelist
-			}
+			updates := builtinPromptUpdates(&existing[0], item)
 			if len(updates) > 0 {
 				if err = c.factory.Aiops().Agent().Update(ctx, existing[0].Id, existing[0].ResourceVersion, updates); err != nil {
 					return fmt.Errorf("update builtin agent %s: %w", item.Name, err)
@@ -560,35 +528,17 @@ func (c *controller) EnsureBuiltin(ctx context.Context) error {
 			return fmt.Errorf("create builtin agent %s: %w", item.Name, err)
 		}
 	}
-	// 已下线的内置智能体（change_analysis / capacity）：仅禁用内置记录，保留历史运行记录
-	for _, name := range []string{"change_analysis", "capacity"} {
-		existing, err := c.factory.Aiops().Agent().List(ctx, db.WithName(name))
-		if err != nil {
-			return fmt.Errorf("check deprecated builtin agent %s: %w", name, err)
-		}
-		for i := range existing {
-			if !existing[i].Builtin || !existing[i].Enabled {
-				continue
-			}
-			if err = c.factory.Aiops().Agent().Update(ctx, existing[i].Id, existing[i].ResourceVersion, map[string]interface{}{
-				"enabled": false,
-			}); err != nil {
-				return fmt.Errorf("disable deprecated builtin agent %s: %w", name, err)
-			}
-		}
-	}
 	return nil
 }
 
-// shouldUpgradeAssistantPrompt 判断存量助手提示词是否仍需从旧版默认提示词升级为当前默认提示词：
-// 含历次默认开头之一，且尚未包含本次新增的唯一规则句（避免重复更新，不覆盖已自定义的提示词）。
-func shouldUpgradeAssistantPrompt(prompt string) bool {
-	if strings.Contains(prompt, "涉及集群容量评估") {
-		return false
+// builtinPromptUpdates 计算内置智能体提示词需要同步的更新项：
+// 代码内默认提示词与库中不一致时，重启同步覆盖到库（不区分差异是否来自管理员编辑）。
+func builtinPromptUpdates(old *model.AiopsAgent, item model.AiopsAgent) map[string]interface{} {
+	updates := map[string]interface{}{}
+	if old.SystemPrompt != item.SystemPrompt {
+		updates["system_prompt"] = item.SystemPrompt
 	}
-	return strings.Contains(prompt, "你是 Pixiu 平台里的中文 Kubernetes 运维助手") ||
-		strings.Contains(prompt, "你是 Pixiu 容器平台的智能小助") ||
-		strings.Contains(prompt, "你是 Pixiu 容器平台的智能助手，名字叫小P，负责直接排查、定位和给出修复建议。")
+	return updates
 }
 
 // RunBuiltin executes a builtin scenario agent on behalf of the platform
@@ -848,7 +798,10 @@ func canReadAgent(user *model.User, agentObj *model.AiopsAgent) bool {
 
 func ensureAgentWritable(user *model.User, agentObj *model.AiopsAgent) error {
 	if agentObj.Builtin {
-		return apierrors.NewError(fmt.Errorf("builtin agent cannot be modified"), http.StatusForbidden)
+		if user.Role != model.RoleRoot && user.Role != model.RoleAdmin {
+			return apierrors.NewError(fmt.Errorf("builtin agent can only be modified by admin or root"), http.StatusForbidden)
+		}
+		return nil
 	}
 	if user.Role != model.RoleRoot && user.Id != agentObj.UserId {
 		return apierrors.NewError(fmt.Errorf("agent not found"), http.StatusNotFound)
