@@ -849,7 +849,7 @@ func canReadAgent(user *model.User, agentObj *model.AiopsAgent) bool {
 func ensureAgentWritable(user *model.User, agentObj *model.AiopsAgent) error {
 	if agentObj.Builtin {
 		if user.Role != model.RoleRoot && user.Role != model.RoleAdmin {
-			return apierrors.NewError(fmt.Errorf("builtin agent can only be modified by administrators"), http.StatusForbidden)
+			return apierrors.NewError(fmt.Errorf("builtin agent can only be modified by admin or root"), http.StatusForbidden)
 		}
 		return nil
 	}
