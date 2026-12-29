@@ -1,0 +1,15 @@
+# pixiu-shell 镜像：提供 sh/bash、nc、curl、wget、dig 等常用探测与排查工具
+FROM alpine:3.22
+
+RUN apk add --no-cache \
+    bash \
+    bind-tools \
+    busybox \
+    ca-certificates \
+    curl \
+    iproute2 \
+    netcat-openbsd \
+    openssl \
+    wget
+
+CMD ["/bin/sh"]
