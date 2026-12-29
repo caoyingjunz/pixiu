@@ -262,7 +262,7 @@ func (c *controller) List(ctx context.Context, listOption types.ListOptions) (in
 		return nil, apierrors.ErrServerInternal
 	}
 	offset := (listOption.Page - 1) * listOption.Limit
-	opts = append(opts, db.WithModifyOrderByDesc(), db.WithOffset(offset), db.WithLimit(listOption.Limit))
+	opts = append(opts, db.WithCreateOrderByDesc(), db.WithOffset(offset), db.WithLimit(listOption.Limit))
 	objects, err := c.factory.Aiops().Agent().List(ctx, opts...)
 	if err != nil {
 		klog.Errorf("failed to list aiops agents: %v", err)

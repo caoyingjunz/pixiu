@@ -77,6 +77,12 @@ func WithModifyOrderByDesc() Options {
 	}
 }
 
+func WithCreateOrderByDesc() Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		return tx.Order("gmt_create DESC, id DESC")
+	}
+}
+
 func WithLimit(limit int) Options {
 	return func(tx *gorm.DB) *gorm.DB {
 		if limit == 0 {
