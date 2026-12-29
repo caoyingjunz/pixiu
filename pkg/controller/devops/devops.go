@@ -53,6 +53,15 @@ type Interface interface {
 	CreateCluster(ctx context.Context, req *types.CreateDevopsClusterRequest) (*types.DevopsCluster, error)
 	// DeleteCluster 按 id 删除执行集群（root/admin）。
 	DeleteCluster(ctx context.Context, id int64) error
+
+	// ListGroups 列出全部分组（所有登录用户可读）。
+	ListGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error)
+	// CreateGroup 新增分组（root/admin）。
+	CreateGroup(ctx context.Context, req *types.CreateDevopsGroupRequest) (*types.DevopsGroup, error)
+	// UpdateGroup 更新分组的名称与描述（root/admin）。
+	UpdateGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error)
+	// DeleteGroup 按 id 删除分组（root/admin）。
+	DeleteGroup(ctx context.Context, id int64) error
 }
 
 type controller struct {

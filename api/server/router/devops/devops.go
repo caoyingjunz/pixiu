@@ -32,6 +32,7 @@ import (
 const (
 	devopsBaseURL     = "/pixiu/devops"
 	devopsClustersURL = devopsBaseURL + "/clusters"
+	devopsGroupsURL   = devopsBaseURL + "/groups"
 )
 
 type devopsRouter struct {
@@ -56,6 +57,18 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 		},
 	}
 	clustersGroup.Register(ginEngine.Group(devopsClustersURL), dr.c.APIResource())
+
+	groupsGroup := &apiregistry.Group{
+		Name:    "DevOps",
+		BaseURL: devopsGroupsURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "GET", RelativePath: "", Handler: dr.listGroups, Description: "获取分组列表"},
+			{Method: "POST", RelativePath: "", Handler: dr.createGroup, Description: "新增分组"},
+			{Method: "PUT", RelativePath: "/:groupId", Handler: dr.updateGroup, Description: "更新分组"},
+			{Method: "DELETE", RelativePath: "/:groupId", Handler: dr.deleteGroup, Description: "删除分组"},
+		},
+	}
+	groupsGroup.Register(ginEngine.Group(devopsGroupsURL), dr.c.APIResource())
 }
 
 func (dr *devopsRouter) listClusters(c *gin.Context) {
@@ -104,6 +117,80 @@ func (dr *devopsRouter) deleteCluster(c *gin.Context) {
 		return
 	}
 	if err := dr.c.Devops().DeleteCluster(c, id); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	httputils.SetSuccess(c, r)
+}
+
+func parseGroupID(c *gin.Context) (int64, error) {
+	id, err := strconv.ParseInt(c.Param("groupId"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid group id")
+	}
+	return id, nil
+}
+
+func (dr *devopsRouter) listGroups(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	result, err := dr.c.Devops().ListGroups(c)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = result
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) createGroup(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	var req types.CreateDevopsGroupRequest
+	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	group, err := dr.c.Devops().CreateGroup(c, &req)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = group
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) updateGroup(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	id, err := parseGroupID(c)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	var req types.UpdateDevopsGroupRequest
+	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	group, err := dr.c.Devops().UpdateGroup(c, id, &req)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = group
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) deleteGroup(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	id, err := parseGroupID(c)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	if err := dr.c.Devops().DeleteGroup(c, id); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
