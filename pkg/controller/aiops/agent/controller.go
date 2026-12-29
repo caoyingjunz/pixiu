@@ -819,7 +819,10 @@ func validateAgentFields(
 	}
 
 	if maxIterations < 0 || maxIterations > maxIterationsLimit {
-		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("max_iterations must be between 0 and %d (0 means unlimited)", maxIterationsLimit), http.StatusBadRequest)
+		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("max_iterations must be between 1 and %d", maxIterationsLimit), http.StatusBadRequest)
+	}
+	if maxIterations == 0 {
+		maxIterations = defaultMaxIterations
 	}
 	if tokenBudget < 0 {
 		return "", "", 0, 0, apierrors.NewError(fmt.Errorf("token_budget must not be negative"), http.StatusBadRequest)
