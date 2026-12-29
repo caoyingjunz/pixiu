@@ -22,8 +22,8 @@ func init() {
 	register(&DevopsGroup{})
 }
 
-// DevopsGroup 流水线分组（全局元数据，不区分集群/命名空间）。
-// 流水线本体由前端直连 Tekton 管理，分组名由前端写入 Pipeline annotation。
+// DevopsGroup 分组（全局元数据，不区分集群/命名空间）。
+// 作为通用归类元数据，当前流水线分组名由前端写入 Pipeline annotation。
 type DevopsGroup struct {
 	pixiu.Model
 

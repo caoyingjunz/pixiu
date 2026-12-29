@@ -26,7 +26,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// DevopsGroupInterface 流水线分组持久化 DAO。
+// DevopsGroupInterface 分组持久化 DAO。
 type DevopsGroupInterface interface {
 	Create(ctx context.Context, object *model.DevopsGroup) (*model.DevopsGroup, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error

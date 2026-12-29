@@ -32,7 +32,7 @@ import (
 const (
 	devopsBaseURL     = "/pixiu/devops"
 	devopsClustersURL = devopsBaseURL + "/clusters"
-	devopsGroupsURL   = devopsBaseURL + "/pipeline-groups"
+	devopsGroupsURL   = devopsBaseURL + "/groups"
 )
 
 type devopsRouter struct {
@@ -62,10 +62,10 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 		Name:    "DevOps",
 		BaseURL: devopsGroupsURL,
 		Entries: []apiregistry.RouteEntry{
-			{Method: "GET", RelativePath: "", Handler: dr.listPipelineGroups, Description: "获取流水线分组列表"},
-			{Method: "POST", RelativePath: "", Handler: dr.createPipelineGroup, Description: "新增流水线分组"},
-			{Method: "PUT", RelativePath: "/:groupId", Handler: dr.updatePipelineGroup, Description: "更新流水线分组"},
-			{Method: "DELETE", RelativePath: "/:groupId", Handler: dr.deletePipelineGroup, Description: "删除流水线分组"},
+			{Method: "GET", RelativePath: "", Handler: dr.listGroups, Description: "获取分组列表"},
+			{Method: "POST", RelativePath: "", Handler: dr.createGroup, Description: "新增分组"},
+			{Method: "PUT", RelativePath: "/:groupId", Handler: dr.updateGroup, Description: "更新分组"},
+			{Method: "DELETE", RelativePath: "/:groupId", Handler: dr.deleteGroup, Description: "删除分组"},
 		},
 	}
 	groupsGroup.Register(ginEngine.Group(devopsGroupsURL), dr.c.APIResource())
@@ -131,10 +131,10 @@ func parseGroupID(c *gin.Context) (int64, error) {
 	return id, nil
 }
 
-func (dr *devopsRouter) listPipelineGroups(c *gin.Context) {
+func (dr *devopsRouter) listGroups(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	result, err := dr.c.Devops().ListPipelineGroups(c)
+	result, err := dr.c.Devops().ListGroups(c)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
@@ -143,7 +143,7 @@ func (dr *devopsRouter) listPipelineGroups(c *gin.Context) {
 	httputils.SetSuccess(c, r)
 }
 
-func (dr *devopsRouter) createPipelineGroup(c *gin.Context) {
+func (dr *devopsRouter) createGroup(c *gin.Context) {
 	r := httputils.NewResponse()
 
 	var req types.CreateDevopsGroupRequest
@@ -151,7 +151,7 @@ func (dr *devopsRouter) createPipelineGroup(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	group, err := dr.c.Devops().CreatePipelineGroup(c, &req)
+	group, err := dr.c.Devops().CreateGroup(c, &req)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
@@ -160,7 +160,7 @@ func (dr *devopsRouter) createPipelineGroup(c *gin.Context) {
 	httputils.SetSuccess(c, r)
 }
 
-func (dr *devopsRouter) updatePipelineGroup(c *gin.Context) {
+func (dr *devopsRouter) updateGroup(c *gin.Context) {
 	r := httputils.NewResponse()
 
 	id, err := parseGroupID(c)
@@ -173,7 +173,7 @@ func (dr *devopsRouter) updatePipelineGroup(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	group, err := dr.c.Devops().UpdatePipelineGroup(c, id, &req)
+	group, err := dr.c.Devops().UpdateGroup(c, id, &req)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
@@ -182,7 +182,7 @@ func (dr *devopsRouter) updatePipelineGroup(c *gin.Context) {
 	httputils.SetSuccess(c, r)
 }
 
-func (dr *devopsRouter) deletePipelineGroup(c *gin.Context) {
+func (dr *devopsRouter) deleteGroup(c *gin.Context) {
 	r := httputils.NewResponse()
 
 	id, err := parseGroupID(c)
@@ -190,7 +190,7 @@ func (dr *devopsRouter) deletePipelineGroup(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	if err := dr.c.Devops().DeletePipelineGroup(c, id); err != nil {
+	if err := dr.c.Devops().DeleteGroup(c, id); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}

@@ -54,14 +54,14 @@ type Interface interface {
 	// DeleteCluster 按 id 删除执行集群（root/admin）。
 	DeleteCluster(ctx context.Context, id int64) error
 
-	// ListPipelineGroups 列出全部流水线分组（所有登录用户可读）。
-	ListPipelineGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error)
-	// CreatePipelineGroup 新增流水线分组（root/admin）。
-	CreatePipelineGroup(ctx context.Context, req *types.CreateDevopsGroupRequest) (*types.DevopsGroup, error)
-	// UpdatePipelineGroup 更新流水线分组的名称与描述（root/admin）。
-	UpdatePipelineGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error)
-	// DeletePipelineGroup 按 id 删除流水线分组（root/admin）。
-	DeletePipelineGroup(ctx context.Context, id int64) error
+	// ListGroups 列出全部分组（所有登录用户可读）。
+	ListGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error)
+	// CreateGroup 新增分组（root/admin）。
+	CreateGroup(ctx context.Context, req *types.CreateDevopsGroupRequest) (*types.DevopsGroup, error)
+	// UpdateGroup 更新分组的名称与描述（root/admin）。
+	UpdateGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error)
+	// DeleteGroup 按 id 删除分组（root/admin）。
+	DeleteGroup(ctx context.Context, id int64) error
 }
 
 type controller struct {

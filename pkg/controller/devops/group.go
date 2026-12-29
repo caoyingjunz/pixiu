@@ -32,11 +32,11 @@ import (
 )
 
 const (
-	pipelineGroupNameMaxLen        = 64
-	pipelineGroupDescriptionMaxLen = 512
+	groupNameMaxLen        = 64
+	groupDescriptionMaxLen = 512
 )
 
-func modelToPipelineGroupType(object *model.DevopsGroup) *types.DevopsGroup {
+func modelToGroupType(object *model.DevopsGroup) *types.DevopsGroup {
 	if object == nil {
 		return nil
 	}
@@ -48,42 +48,42 @@ func modelToPipelineGroupType(object *model.DevopsGroup) *types.DevopsGroup {
 	}
 }
 
-// normalizePipelineGroupFields 去首尾空格并校验分组名称/描述规则。
-func normalizePipelineGroupFields(reqName, reqDescription string) (string, string, error) {
+// normalizeGroupFields 去首尾空格并校验分组名称/描述规则。
+func normalizeGroupFields(reqName, reqDescription string) (string, string, error) {
 	name := strings.TrimSpace(reqName)
 	if name == "" {
 		return "", "", apierrors.NewError(fmt.Errorf("分组名称不能为空"), http.StatusBadRequest)
 	}
-	if utf8.RuneCountInString(name) > pipelineGroupNameMaxLen {
-		return "", "", apierrors.NewError(fmt.Errorf("分组名称长度不能超过 %d 个字符", pipelineGroupNameMaxLen), http.StatusBadRequest)
+	if utf8.RuneCountInString(name) > groupNameMaxLen {
+		return "", "", apierrors.NewError(fmt.Errorf("分组名称长度不能超过 %d 个字符", groupNameMaxLen), http.StatusBadRequest)
 	}
 	description := strings.TrimSpace(reqDescription)
-	if utf8.RuneCountInString(description) > pipelineGroupDescriptionMaxLen {
-		return "", "", apierrors.NewError(fmt.Errorf("分组描述长度不能超过 %d 个字符", pipelineGroupDescriptionMaxLen), http.StatusBadRequest)
+	if utf8.RuneCountInString(description) > groupDescriptionMaxLen {
+		return "", "", apierrors.NewError(fmt.Errorf("分组描述长度不能超过 %d 个字符", groupDescriptionMaxLen), http.StatusBadRequest)
 	}
 	return name, description, nil
 }
 
-func (c *controller) ListPipelineGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error) {
+func (c *controller) ListGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error) {
 	objects, err := c.factory.DevopsGroup().List(ctx, db.WithOrderByASC())
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
 	items := make([]types.DevopsGroup, 0, len(objects))
 	for i := range objects {
-		items = append(items, *modelToPipelineGroupType(&objects[i]))
+		items = append(items, *modelToGroupType(&objects[i]))
 	}
 	return &types.ListDevopsGroupsResult{Items: items}, nil
 }
 
-func (c *controller) CreatePipelineGroup(ctx context.Context, req *types.CreateDevopsGroupRequest) (*types.DevopsGroup, error) {
+func (c *controller) CreateGroup(ctx context.Context, req *types.CreateDevopsGroupRequest) (*types.DevopsGroup, error) {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if req == nil {
 		return nil, apierrors.NewError(fmt.Errorf("empty devops group request"), http.StatusBadRequest)
 	}
-	name, description, err := normalizePipelineGroupFields(req.Name, req.Description)
+	name, description, err := normalizeGroupFields(req.Name, req.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -102,17 +102,17 @@ func (c *controller) CreatePipelineGroup(ctx context.Context, req *types.CreateD
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
-	return modelToPipelineGroupType(saved), nil
+	return modelToGroupType(saved), nil
 }
 
-func (c *controller) UpdatePipelineGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error) {
+func (c *controller) UpdateGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error) {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if req == nil {
 		return nil, apierrors.NewError(fmt.Errorf("empty devops group request"), http.StatusBadRequest)
 	}
-	name, description, err := normalizePipelineGroupFields(req.Name, req.Description)
+	name, description, err := normalizeGroupFields(req.Name, req.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -149,10 +149,10 @@ func (c *controller) UpdatePipelineGroup(ctx context.Context, id int64, req *typ
 	if updated == nil {
 		return nil, apierrors.NewError(fmt.Errorf("分组不存在"), http.StatusNotFound)
 	}
-	return modelToPipelineGroupType(updated), nil
+	return modelToGroupType(updated), nil
 }
 
-func (c *controller) DeletePipelineGroup(ctx context.Context, id int64) error {
+func (c *controller) DeleteGroup(ctx context.Context, id int64) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return err
 	}
