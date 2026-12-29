@@ -1,0 +1,19 @@
+# pixiu-shell 镜像：在 tektoncd/busybox 基础上补齐 nc / wget / curl 等探测排查命令
+FROM swr.cn-north-4.myhuaweicloud.com/pixiu-public/tektoncd/busybox:latest
+
+FROM alpine:3.22 AS apk-tools
+RUN apk add --no-cache apk-tools-static
+
+FROM swr.cn-north-4.myhuaweicloud.com/pixiu-public/tektoncd/busybox:latest
+COPY --from=apk-tools /sbin/apk.static /sbin/apk.static
+
+USER root
+RUN set -e; \
+    /sbin/apk.static add --no-cache curl netcat-openbsd wget; \
+    rm -f /sbin/apk.static; \
+    rc=0; nc -z -w 1 127.0.0.1 1 || rc=$?; [ "$rc" -le 1 ]; \
+    command -v wget >/dev/null; \
+    command -v curl >/dev/null
+
+USER 65532
+CMD ["/bin/sh"]
