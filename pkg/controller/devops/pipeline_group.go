@@ -36,11 +36,11 @@ const (
 	pipelineGroupDescriptionMaxLen = 512
 )
 
-func modelToPipelineGroupType(object *model.DevopsPipelineGroup) *types.DevopsPipelineGroup {
+func modelToPipelineGroupType(object *model.DevopsGroup) *types.DevopsGroup {
 	if object == nil {
 		return nil
 	}
-	return &types.DevopsPipelineGroup{
+	return &types.DevopsGroup{
 		Id:          object.Id,
 		Name:        object.Name,
 		Description: object.Description,
@@ -64,66 +64,66 @@ func normalizePipelineGroupFields(reqName, reqDescription string) (string, strin
 	return name, description, nil
 }
 
-func (c *controller) ListPipelineGroups(ctx context.Context) (*types.ListDevopsPipelineGroupsResult, error) {
-	objects, err := c.factory.DevopsPipelineGroup().List(ctx, db.WithOrderByASC())
+func (c *controller) ListPipelineGroups(ctx context.Context) (*types.ListDevopsGroupsResult, error) {
+	objects, err := c.factory.DevopsGroup().List(ctx, db.WithOrderByASC())
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
-	items := make([]types.DevopsPipelineGroup, 0, len(objects))
+	items := make([]types.DevopsGroup, 0, len(objects))
 	for i := range objects {
 		items = append(items, *modelToPipelineGroupType(&objects[i]))
 	}
-	return &types.ListDevopsPipelineGroupsResult{Items: items}, nil
+	return &types.ListDevopsGroupsResult{Items: items}, nil
 }
 
-func (c *controller) CreatePipelineGroup(ctx context.Context, req *types.CreateDevopsPipelineGroupRequest) (*types.DevopsPipelineGroup, error) {
+func (c *controller) CreatePipelineGroup(ctx context.Context, req *types.CreateDevopsGroupRequest) (*types.DevopsGroup, error) {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if req == nil {
-		return nil, apierrors.NewError(fmt.Errorf("empty devops pipeline group request"), http.StatusBadRequest)
+		return nil, apierrors.NewError(fmt.Errorf("empty devops group request"), http.StatusBadRequest)
 	}
 	name, description, err := normalizePipelineGroupFields(req.Name, req.Description)
 	if err != nil {
 		return nil, err
 	}
-	dup, err := c.factory.DevopsPipelineGroup().List(ctx, db.WithName(name))
+	dup, err := c.factory.DevopsGroup().List(ctx, db.WithName(name))
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
 	if len(dup) > 0 {
 		return nil, apierrors.NewError(fmt.Errorf("分组名称 %s 已存在", name), http.StatusConflict)
 	}
-	object := &model.DevopsPipelineGroup{
+	object := &model.DevopsGroup{
 		Name:        name,
 		Description: description,
 	}
-	saved, err := c.factory.DevopsPipelineGroup().Create(ctx, object)
+	saved, err := c.factory.DevopsGroup().Create(ctx, object)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
 	return modelToPipelineGroupType(saved), nil
 }
 
-func (c *controller) UpdatePipelineGroup(ctx context.Context, id int64, req *types.UpdateDevopsPipelineGroupRequest) (*types.DevopsPipelineGroup, error) {
+func (c *controller) UpdatePipelineGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error) {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if req == nil {
-		return nil, apierrors.NewError(fmt.Errorf("empty devops pipeline group request"), http.StatusBadRequest)
+		return nil, apierrors.NewError(fmt.Errorf("empty devops group request"), http.StatusBadRequest)
 	}
 	name, description, err := normalizePipelineGroupFields(req.Name, req.Description)
 	if err != nil {
 		return nil, err
 	}
-	existing, err := c.factory.DevopsPipelineGroup().Get(ctx, id)
+	existing, err := c.factory.DevopsGroup().Get(ctx, id)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
 	if existing == nil {
 		return nil, apierrors.NewError(fmt.Errorf("分组不存在"), http.StatusNotFound)
 	}
-	dup, err := c.factory.DevopsPipelineGroup().List(ctx, db.WithName(name))
+	dup, err := c.factory.DevopsGroup().List(ctx, db.WithName(name))
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -136,13 +136,13 @@ func (c *controller) UpdatePipelineGroup(ctx context.Context, id int64, req *typ
 		"name":        name,
 		"description": description,
 	}
-	if err := c.factory.DevopsPipelineGroup().Update(ctx, id, existing.ResourceVersion, updates); err != nil {
+	if err := c.factory.DevopsGroup().Update(ctx, id, existing.ResourceVersion, updates); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return nil, apierrors.NewError(fmt.Errorf("分组已被修改，请刷新后重试"), http.StatusConflict)
 		}
 		return nil, apierrors.ErrServerInternal
 	}
-	updated, err := c.factory.DevopsPipelineGroup().Get(ctx, id)
+	updated, err := c.factory.DevopsGroup().Get(ctx, id)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -156,7 +156,7 @@ func (c *controller) DeletePipelineGroup(ctx context.Context, id int64) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return err
 	}
-	if err := c.factory.DevopsPipelineGroup().Delete(ctx, id); err != nil {
+	if err := c.factory.DevopsGroup().Delete(ctx, id); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return apierrors.NewError(fmt.Errorf("分组不存在"), http.StatusNotFound)
 		}

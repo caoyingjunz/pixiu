@@ -19,18 +19,18 @@ package model
 import "github.com/caoyingjunz/pixiu/pkg/db/model/pixiu"
 
 func init() {
-	register(&DevopsPipelineGroup{})
+	register(&DevopsGroup{})
 }
 
-// DevopsPipelineGroup 流水线分组（全局元数据，不区分集群/命名空间）。
+// DevopsGroup 流水线分组（全局元数据，不区分集群/命名空间）。
 // 流水线本体由前端直连 Tekton 管理，分组名由前端写入 Pipeline annotation。
-type DevopsPipelineGroup struct {
+type DevopsGroup struct {
 	pixiu.Model
 
 	Name        string `gorm:"column:name;type:varchar(128);not null;uniqueIndex:uk_devops_groups_name" json:"name"`
 	Description string `gorm:"column:description;type:varchar(512);not null;default:''" json:"description"`
 }
 
-func (*DevopsPipelineGroup) TableName() string {
+func (*DevopsGroup) TableName() string {
 	return "devops_groups"
 }

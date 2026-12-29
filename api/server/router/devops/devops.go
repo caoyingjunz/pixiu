@@ -30,9 +30,9 @@ import (
 )
 
 const (
-	devopsBaseURL           = "/pixiu/devops"
-	devopsClustersURL       = devopsBaseURL + "/clusters"
-	devopsPipelineGroupsURL = devopsBaseURL + "/pipeline-groups"
+	devopsBaseURL     = "/pixiu/devops"
+	devopsClustersURL = devopsBaseURL + "/clusters"
+	devopsGroupsURL   = devopsBaseURL + "/pipeline-groups"
 )
 
 type devopsRouter struct {
@@ -60,7 +60,7 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 
 	groupsGroup := &apiregistry.Group{
 		Name:    "DevOps",
-		BaseURL: devopsPipelineGroupsURL,
+		BaseURL: devopsGroupsURL,
 		Entries: []apiregistry.RouteEntry{
 			{Method: "GET", RelativePath: "", Handler: dr.listPipelineGroups, Description: "获取流水线分组列表"},
 			{Method: "POST", RelativePath: "", Handler: dr.createPipelineGroup, Description: "新增流水线分组"},
@@ -68,7 +68,7 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 			{Method: "DELETE", RelativePath: "/:groupId", Handler: dr.deletePipelineGroup, Description: "删除流水线分组"},
 		},
 	}
-	groupsGroup.Register(ginEngine.Group(devopsPipelineGroupsURL), dr.c.APIResource())
+	groupsGroup.Register(ginEngine.Group(devopsGroupsURL), dr.c.APIResource())
 }
 
 func (dr *devopsRouter) listClusters(c *gin.Context) {
@@ -146,7 +146,7 @@ func (dr *devopsRouter) listPipelineGroups(c *gin.Context) {
 func (dr *devopsRouter) createPipelineGroup(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	var req types.CreateDevopsPipelineGroupRequest
+	var req types.CreateDevopsGroupRequest
 	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
@@ -168,7 +168,7 @@ func (dr *devopsRouter) updatePipelineGroup(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	var req types.UpdateDevopsPipelineGroupRequest
+	var req types.UpdateDevopsGroupRequest
 	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
 		httputils.SetFailed(c, r, err)
 		return

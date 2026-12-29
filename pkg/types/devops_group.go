@@ -16,27 +16,27 @@ limitations under the License.
 
 package types
 
-// DevopsPipelineGroup 流水线分组。
-type DevopsPipelineGroup struct {
+// DevopsGroup 流水线分组。
+type DevopsGroup struct {
 	Id          int64  `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	GmtCreate   string `json:"gmt_create"`
 }
 
-// ListDevopsPipelineGroupsResult 流水线分组列表。
-type ListDevopsPipelineGroupsResult struct {
-	Items []DevopsPipelineGroup `json:"items"`
+// ListDevopsGroupsResult 流水线分组列表。
+type ListDevopsGroupsResult struct {
+	Items []DevopsGroup `json:"items"`
 }
 
-// CreateDevopsPipelineGroupRequest 新增流水线分组请求。
-type CreateDevopsPipelineGroupRequest struct {
+// CreateDevopsGroupRequest 新增流水线分组请求。
+type CreateDevopsGroupRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
-// UpdateDevopsPipelineGroupRequest 更新流水线分组请求。
-type UpdateDevopsPipelineGroupRequest struct {
+// UpdateDevopsGroupRequest 更新流水线分组请求。
+type UpdateDevopsGroupRequest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }

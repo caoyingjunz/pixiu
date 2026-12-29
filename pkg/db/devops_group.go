@@ -26,26 +26,26 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
-// DevopsPipelineGroupInterface 流水线分组持久化 DAO。
-type DevopsPipelineGroupInterface interface {
-	Create(ctx context.Context, object *model.DevopsPipelineGroup) (*model.DevopsPipelineGroup, error)
+// DevopsGroupInterface 流水线分组持久化 DAO。
+type DevopsGroupInterface interface {
+	Create(ctx context.Context, object *model.DevopsGroup) (*model.DevopsGroup, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
 	Delete(ctx context.Context, id int64) error
-	Get(ctx context.Context, id int64) (*model.DevopsPipelineGroup, error)
-	List(ctx context.Context, opts ...Options) ([]model.DevopsPipelineGroup, error)
+	Get(ctx context.Context, id int64) (*model.DevopsGroup, error)
+	List(ctx context.Context, opts ...Options) ([]model.DevopsGroup, error)
 }
 
-type devopsPipelineGroup struct {
+type devopsGroup struct {
 	db *gorm.DB
 }
 
-func newDevopsPipelineGroup(db *gorm.DB) DevopsPipelineGroupInterface {
-	return &devopsPipelineGroup{db: db}
+func newDevopsGroup(db *gorm.DB) DevopsGroupInterface {
+	return &devopsGroup{db: db}
 }
 
-var _ DevopsPipelineGroupInterface = &devopsPipelineGroup{}
+var _ DevopsGroupInterface = &devopsGroup{}
 
-func (d *devopsPipelineGroup) Create(ctx context.Context, object *model.DevopsPipelineGroup) (*model.DevopsPipelineGroup, error) {
+func (d *devopsGroup) Create(ctx context.Context, object *model.DevopsGroup) (*model.DevopsGroup, error) {
 	now := time.Now()
 	object.GmtCreate = now
 	object.GmtModified = now
@@ -55,11 +55,11 @@ func (d *devopsPipelineGroup) Create(ctx context.Context, object *model.DevopsPi
 	return object, nil
 }
 
-func (d *devopsPipelineGroup) Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error {
+func (d *devopsGroup) Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error {
 	updates["gmt_modified"] = time.Now()
 	updates["resource_version"] = resourceVersion + 1
 	f := d.db.WithContext(ctx).
-		Model(&model.DevopsPipelineGroup{}).
+		Model(&model.DevopsGroup{}).
 		Where("id = ? and resource_version = ?", id, resourceVersion).
 		Updates(updates)
 	if f.Error != nil {
@@ -71,8 +71,8 @@ func (d *devopsPipelineGroup) Update(ctx context.Context, id int64, resourceVers
 	return nil
 }
 
-func (d *devopsPipelineGroup) Delete(ctx context.Context, id int64) error {
-	f := d.db.WithContext(ctx).Where("id = ?", id).Delete(&model.DevopsPipelineGroup{})
+func (d *devopsGroup) Delete(ctx context.Context, id int64) error {
+	f := d.db.WithContext(ctx).Where("id = ?", id).Delete(&model.DevopsGroup{})
 	if f.Error != nil {
 		return f.Error
 	}
@@ -82,8 +82,8 @@ func (d *devopsPipelineGroup) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (d *devopsPipelineGroup) Get(ctx context.Context, id int64) (*model.DevopsPipelineGroup, error) {
-	var object model.DevopsPipelineGroup
+func (d *devopsGroup) Get(ctx context.Context, id int64) (*model.DevopsGroup, error) {
+	var object model.DevopsGroup
 	if err := d.db.WithContext(ctx).Where("id = ?", id).First(&object).Error; err != nil {
 		if errors.IsRecordNotFound(err) {
 			return nil, nil
@@ -93,8 +93,8 @@ func (d *devopsPipelineGroup) Get(ctx context.Context, id int64) (*model.DevopsP
 	return &object, nil
 }
 
-func (d *devopsPipelineGroup) List(ctx context.Context, opts ...Options) ([]model.DevopsPipelineGroup, error) {
-	var objects []model.DevopsPipelineGroup
+func (d *devopsGroup) List(ctx context.Context, opts ...Options) ([]model.DevopsGroup, error) {
+	var objects []model.DevopsGroup
 	tx := d.db.WithContext(ctx)
 	for _, opt := range opts {
 		tx = opt(tx)
