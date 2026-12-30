@@ -75,7 +75,7 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 		Name:    "DevOps",
 		BaseURL: devopsGitRefsURL,
 		Entries: []apiregistry.RouteEntry{
-			{Method: "GET", RelativePath: "", Handler: dr.listGitRefs, Description: "获取流水线代码仓库远端分支与 Tag"},
+			{Method: "GET", RelativePath: "", Handler: dr.listGitRefs, Description: "获取代码仓库远端分支和 Tag"},
 		},
 	}
 	gitRefsGroup.Register(ginEngine.Group(devopsGitRefsURL), dr.c.APIResource())
