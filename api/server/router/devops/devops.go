@@ -33,6 +33,7 @@ const (
 	devopsBaseURL     = "/pixiu/devops"
 	devopsClustersURL = devopsBaseURL + "/clusters"
 	devopsGroupsURL   = devopsBaseURL + "/groups"
+	devopsGitRefsURL  = devopsBaseURL + "/git-refs"
 )
 
 type devopsRouter struct {
@@ -69,6 +70,15 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 		},
 	}
 	groupsGroup.Register(ginEngine.Group(devopsGroupsURL), dr.c.APIResource())
+
+	gitRefsGroup := &apiregistry.Group{
+		Name:    "DevOps",
+		BaseURL: devopsGitRefsURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "GET", RelativePath: "", Handler: dr.listGitRefs, Description: "获取代码仓库远端分支和 Tag"},
+		},
+	}
+	gitRefsGroup.Register(ginEngine.Group(devopsGitRefsURL), dr.c.APIResource())
 }
 
 func (dr *devopsRouter) listClusters(c *gin.Context) {
@@ -194,5 +204,17 @@ func (dr *devopsRouter) deleteGroup(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) listGitRefs(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	result, err := dr.c.Devops().ListGitRefs(c, c.Query("cluster"), c.Query("namespace"), c.Query("name"))
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = result
 	httputils.SetSuccess(c, r)
 }

@@ -62,6 +62,10 @@ type Interface interface {
 	UpdateGroup(ctx context.Context, id int64, req *types.UpdateDevopsGroupRequest) (*types.DevopsGroup, error)
 	// DeleteGroup 按 id 删除分组（root/admin）。
 	DeleteGroup(ctx context.Context, id int64) error
+
+	// ListGitRefs 读取集群内 Pipeline CR 的代码仓库配置，通过 git 协议 ls-remote
+	// 返回远端分支与 Tag 列表（仓库地址与凭据均来自集群内资源，不信任前端入参）。
+	ListGitRefs(ctx context.Context, cluster, namespace, name string) (*types.DevopsGitRefsResult, error)
 }
 
 type controller struct {
