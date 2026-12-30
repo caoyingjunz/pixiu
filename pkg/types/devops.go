@@ -42,3 +42,10 @@ type CreateDevopsClusterRequest struct {
 	RunNodes     []string `json:"run_nodes"`
 	RunNamespace string   `json:"run_namespace"`
 }
+
+// DevopsGitRefsResult 流水线代码仓库远端分支与 Tag 列表（字典序升序，单类最多 2000 条）。
+type DevopsGitRefsResult struct {
+	Branches  []string `json:"branches"`
+	Tags      []string `json:"tags"`
+	Truncated bool     `json:"truncated"`
+}
