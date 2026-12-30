@@ -21,8 +21,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"net"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +34,7 @@ import (
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/kubezansible"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	sshutil "github.com/caoyingjunz/pixiu/pkg/util/ssh"
 	"github.com/caoyingjunz/pixiu/pkg/util/token"
 	"github.com/caoyingjunz/pixiu/pkg/util/uuid"
 )
@@ -255,53 +254,21 @@ func dialSSHClient(node model.Node) (*ssh.Client, string, string, error) {
 		return nil, "", "", err
 	}
 
-	var (
-		user         string
-		sudoPassword string
-		clientConfig *ssh.ClientConfig
-	)
-
-	switch nodeAuth.Type {
-	case types.PasswordAuth:
-		if nodeAuth.Password == nil {
-			return nil, "", "", fmt.Errorf("password auth missing")
-		}
-		user = nodeAuth.Password.User
-		sudoPassword = nodeAuth.Password.Password
-		clientConfig = &ssh.ClientConfig{
-			User: user,
-			Auth: []ssh.AuthMethod{
-				ssh.Password(nodeAuth.Password.Password),
-			},
-			Timeout:         30 * time.Second,
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		}
-	case types.KeyAuth:
-		if nodeAuth.Key == nil {
-			return nil, "", "", fmt.Errorf("key auth missing")
-		}
-		key := []byte(nodeAuth.Key.Data)
-		signer, err := ssh.ParsePrivateKey(key)
-		if err != nil {
-			return nil, "", "", err
-		}
-		user = nodeAuth.SSHUser()
-		clientConfig = &ssh.ClientConfig{
-			User: user,
-			Auth: []ssh.AuthMethod{
-				ssh.PublicKeys(signer),
-			},
-			Timeout:         30 * time.Second,
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		}
-	default:
-		return nil, "", "", fmt.Errorf("unsupported ssh auth type: %s", nodeAuth.Type)
-	}
-
-	addr := net.JoinHostPort(node.Ip, strconv.Itoa(nodeAuth.SSHPort()))
-	sshClient, err := ssh.Dial("tcp", addr, clientConfig)
+	req, err := sshutil.ResolveAuth(&nodeAuth)
 	if err != nil {
 		return nil, "", "", err
+	}
+	req.Host = node.Ip
+
+	sshClient, err := sshutil.Dial(req, 30*time.Second)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	user := req.User
+	sudoPassword := ""
+	if nodeAuth.Type == types.PasswordAuth && nodeAuth.Password != nil {
+		sudoPassword = nodeAuth.Password.Password
 	}
 	return sshClient, user, sudoPassword, nil
 }
