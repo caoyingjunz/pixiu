@@ -201,6 +201,27 @@ func RegisterBuiltin(reg *Registry, factory db.ShareDaoFactory) error {
 			Source:  SourceBuiltin,
 			Handler: wrapMapHandler(b.handleRunDiagnostic),
 		},
+		{
+			Name:        "list_hosts",
+			Description: "List registered hosts in Pixiu visible to the current user with name, IP, cluster and status. Use this first to discover the target host before running host diagnostics.",
+			InputSchema: ObjectSchema(map[string]interface{}{
+				"name": strProp("Optional fuzzy filter on host name or IP."),
+			}, nil),
+			Risk:    RiskRead,
+			Source:  SourceBuiltin,
+			Handler: wrapMapHandler(b.handleListHosts),
+		},
+		{
+			Name:        "exec_host_command",
+			Description: "Run a read-only diagnostic command on a registered host to inspect OS, CPU, memory, disk, load, processes, network, services or logs. Supported commands: uname, hostname, uptime, date, who, w, last, free, df, du, lsblk, mount, findmnt, top, ps, pstree, vmstat, iostat, mpstat, sar, pidstat, ss, netstat, ip, ifconfig, ping, traceroute, lsof, getent, id, systemctl, journalctl, dmesg. Use list_hosts first to find the host name or IP.",
+			InputSchema: ObjectSchema(map[string]interface{}{
+				"host":    strProp("Registered host name or IP from list_hosts."),
+				"command": strProp("Single read-only diagnostic command, e.g. 'free -h', 'df -h', 'top -bn1', 'systemctl --failed', 'journalctl -n 50'."),
+			}, []string{"host", "command"}),
+			Risk:    RiskRead,
+			Source:  SourceBuiltin,
+			Handler: wrapMapHandler(b.handleExecHostCommand),
+		},
 	}
 	for _, tool := range tools {
 		if err := reg.Register(*tool); err != nil {
