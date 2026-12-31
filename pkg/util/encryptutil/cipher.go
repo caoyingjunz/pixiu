@@ -28,6 +28,8 @@ const (
 	SaltAccessKey    = "pixiu-access-key:"    // AK/SK 的 SecretKey
 	SaltAIOpsAccount = "pixiu-aiops-account:" // AIOps AI 账号 api_key
 	SaltAIOpsMCP     = "pixiu-aiops-mcp:"     // AIOps MCP Server credential
+	// SaltDevopsCredential DevOps 凭据（Git / 镜像仓库）的密码 / Token
+	SaltDevopsCredential = "pixiu-devops-credential:"
 )
 
 // Cipher 是敏感字段的加解密器，封装了密钥派生（优先 encrypt_key，回退 salt+jwt_key）

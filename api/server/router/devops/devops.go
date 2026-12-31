@@ -17,9 +17,6 @@ limitations under the License.
 package devops
 
 import (
-	"fmt"
-	"strconv"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/caoyingjunz/pixiu/api/server/httputils"
@@ -30,11 +27,24 @@ import (
 )
 
 const (
-	devopsBaseURL     = "/pixiu/devops"
-	devopsClustersURL = devopsBaseURL + "/clusters"
-	devopsGroupsURL   = devopsBaseURL + "/groups"
-	devopsGitRefsURL  = devopsBaseURL + "/git-refs"
+	devopsBaseURL        = "/pixiu/devops"
+	devopsClustersURL    = devopsBaseURL + "/clusters"
+	devopsGroupsURL      = devopsBaseURL + "/groups"
+	devopsGitRefsURL     = devopsBaseURL + "/git-refs"
+	devopsCredentialsURL = devopsBaseURL + "/credentials"
 )
+
+type clusterMeta struct {
+	ClusterId int64 `uri:"clusterId" binding:"required"`
+}
+
+type groupMeta struct {
+	GroupId int64 `uri:"groupId" binding:"required"`
+}
+
+type credentialMeta struct {
+	CredentialId int64 `uri:"credentialId" binding:"required"`
+}
 
 type devopsRouter struct {
 	c controller.PixiuInterface
@@ -79,6 +89,19 @@ func (dr *devopsRouter) initRoutes(ginEngine *gin.Engine) {
 		},
 	}
 	gitRefsGroup.Register(ginEngine.Group(devopsGitRefsURL), dr.c.APIResource())
+
+	credentialsGroup := &apiregistry.Group{
+		Name:    "DevOps",
+		BaseURL: devopsCredentialsURL,
+		Entries: []apiregistry.RouteEntry{
+			{Method: "GET", RelativePath: "", Handler: dr.listCredentials, Description: "获取 CI/CD 凭据列表"},
+			{Method: "POST", RelativePath: "", Handler: dr.createCredential, Description: "新增 CI/CD 凭据"},
+			{Method: "PUT", RelativePath: "/:credentialId", Handler: dr.updateCredential, Description: "更新 CI/CD 凭据"},
+			{Method: "DELETE", RelativePath: "/:credentialId", Handler: dr.deleteCredential, Description: "删除 CI/CD 凭据"},
+			{Method: "POST", RelativePath: "/sync", Handler: dr.syncCredentials, Description: "同步 CI/CD 凭据到目标集群"},
+		},
+	}
+	credentialsGroup.Register(ginEngine.Group(devopsCredentialsURL), dr.c.APIResource())
 }
 
 func (dr *devopsRouter) listClusters(c *gin.Context) {
@@ -110,35 +133,22 @@ func (dr *devopsRouter) createCluster(c *gin.Context) {
 	httputils.SetSuccess(c, r)
 }
 
-func parseClusterID(c *gin.Context) (int64, error) {
-	id, err := strconv.ParseInt(c.Param("clusterId"), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("invalid cluster id")
-	}
-	return id, nil
-}
-
 func (dr *devopsRouter) deleteCluster(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	id, err := parseClusterID(c)
-	if err != nil {
+	var (
+		meta clusterMeta
+		err  error
+	)
+	if err = c.ShouldBindUri(&meta); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	if err := dr.c.Devops().DeleteCluster(c, id); err != nil {
+	if err = dr.c.Devops().DeleteCluster(c, meta.ClusterId); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
 	httputils.SetSuccess(c, r)
-}
-
-func parseGroupID(c *gin.Context) (int64, error) {
-	id, err := strconv.ParseInt(c.Param("groupId"), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("invalid group id")
-	}
-	return id, nil
 }
 
 func (dr *devopsRouter) listGroups(c *gin.Context) {
@@ -173,17 +183,16 @@ func (dr *devopsRouter) createGroup(c *gin.Context) {
 func (dr *devopsRouter) updateGroup(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	id, err := parseGroupID(c)
-	if err != nil {
+	var (
+		meta groupMeta
+		req  types.UpdateDevopsGroupRequest
+		err  error
+	)
+	if err = httputils.ShouldBindAny(c, &req, &meta, nil); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	var req types.UpdateDevopsGroupRequest
-	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
-		httputils.SetFailed(c, r, err)
-		return
-	}
-	group, err := dr.c.Devops().UpdateGroup(c, id, &req)
+	group, err := dr.c.Devops().UpdateGroup(c, meta.GroupId, &req)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return
@@ -195,12 +204,15 @@ func (dr *devopsRouter) updateGroup(c *gin.Context) {
 func (dr *devopsRouter) deleteGroup(c *gin.Context) {
 	r := httputils.NewResponse()
 
-	id, err := parseGroupID(c)
-	if err != nil {
+	var (
+		meta groupMeta
+		err  error
+	)
+	if err = c.ShouldBindUri(&meta); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	if err := dr.c.Devops().DeleteGroup(c, id); err != nil {
+	if err = dr.c.Devops().DeleteGroup(c, meta.GroupId); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
@@ -211,6 +223,91 @@ func (dr *devopsRouter) listGitRefs(c *gin.Context) {
 	r := httputils.NewResponse()
 
 	result, err := dr.c.Devops().ListGitRefs(c, c.Query("cluster"), c.Query("namespace"), c.Query("name"))
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = result
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) listCredentials(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	result, err := dr.c.Devops().ListCredentials(c)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = result
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) createCredential(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	var req types.CreateDevopsCredentialRequest
+	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	credential, err := dr.c.Devops().CreateCredential(c, &req)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = credential
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) updateCredential(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	var (
+		meta credentialMeta
+		req  types.UpdateDevopsCredentialRequest
+		err  error
+	)
+	if err = httputils.ShouldBindAny(c, &req, &meta, nil); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	credential, err := dr.c.Devops().UpdateCredential(c, meta.CredentialId, &req)
+	if err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	r.Result = credential
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) deleteCredential(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	var (
+		meta credentialMeta
+		err  error
+	)
+	if err = c.ShouldBindUri(&meta); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	if err = dr.c.Devops().DeleteCredential(c, meta.CredentialId); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	httputils.SetSuccess(c, r)
+}
+
+func (dr *devopsRouter) syncCredentials(c *gin.Context) {
+	r := httputils.NewResponse()
+
+	var req types.SyncDevopsCredentialRequest
+	if err := httputils.ShouldBindAny(c, &req, nil, nil); err != nil {
+		httputils.SetFailed(c, r, err)
+		return
+	}
+	result, err := dr.c.Devops().SyncCredentials(c, &req)
 	if err != nil {
 		httputils.SetFailed(c, r, err)
 		return

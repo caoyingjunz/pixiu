@@ -71,8 +71,8 @@ type pipelineCICDConfig struct {
 	} `json:"repo"`
 }
 
-// ListGitRefs 从集群内 Pipeline CR 读取代码仓库地址与凭据，通过 git 协议 ls-remote
-// 返回远端分支与 Tag 列表。仓库地址与凭据均以集群内资源为准，不信任前端入参。
+// ListGitRefs 从集群内 Pipeline CR 读取代码仓库地址，凭据取平台全局凭据（DB），通过 git 协议 ls-remote
+// 返回远端分支与 Tag 列表。不信任前端入参。
 func (c *controller) ListGitRefs(ctx context.Context, cluster, namespace, name string) (*types.DevopsGitRefsResult, error) {
 	cluster = strings.TrimSpace(cluster)
 	namespace = strings.TrimSpace(namespace)
@@ -124,18 +124,27 @@ func (c *controller) ListGitRefs(ctx context.Context, cluster, namespace, name s
 
 	var username, password string
 	if credential := strings.TrimSpace(pipelineConfig.Repo.Credential); credential != "" {
-		secret, err := cs.Client.CoreV1().Secrets(namespace).Get(ctx, credential, metav1.GetOptions{})
-		if err != nil {
-			if k8serrors.IsNotFound(err) {
-				return nil, apierrors.NewError(fmt.Errorf("代码仓库凭据 %s 不存在", credential), http.StatusBadRequest)
-			}
-			return nil, apierrors.NewError(fmt.Errorf("获取代码仓库凭据失败: %v", err), http.StatusBadGateway)
+		// 注解中存的是 Secret 名 pixiu-devops-cred-<id>，解析出凭据 ID 后查平台全局凭据（DB，密文落库），不存在直接报错。
+		id, ok := parseCredentialIDFromSecretName(credential)
+		if !ok {
+			return nil, apierrors.NewError(fmt.Errorf("凭据 %s 不存在", credential), http.StatusBadRequest)
 		}
-		if secret.Labels[cicdCredentialLabel] != "git" {
+		cred, err := c.factory.Devops().Credential().Get(ctx, id)
+		if err != nil {
+			return nil, apierrors.ErrServerInternal
+		}
+		if cred == nil {
+			return nil, apierrors.NewError(fmt.Errorf("凭据 %s 不存在", credential), http.StatusBadRequest)
+		}
+		if cred.Type != credentialTypeGit {
 			return nil, apierrors.NewError(fmt.Errorf("凭据 %s 不是 Git 类型凭据", credential), http.StatusBadRequest)
 		}
-		username = string(secret.Data["username"])
-		password = string(secret.Data["password"])
+		decrypted, err := c.cipher.Decrypt(cred.Password)
+		if err != nil {
+			return nil, apierrors.ErrServerInternal
+		}
+		username = cred.Username
+		password = decrypted
 	}
 
 	lsCtx, cancel := context.WithTimeout(ctx, gitRefsTimeout)

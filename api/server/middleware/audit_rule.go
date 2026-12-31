@@ -97,6 +97,11 @@ var auditRules = map[string]auditRule{
 	"POST /pixiu/devops/groups":            {Kind: "DevopsGroup"},
 	"PUT /pixiu/devops/groups/:groupId":    {Kind: "DevopsGroup"},
 	"DELETE /pixiu/devops/groups/:groupId": {Kind: "DevopsGroup"},
+
+	"POST /pixiu/devops/credentials":                 {Kind: "DevopsCredential"},
+	"PUT /pixiu/devops/credentials/:credentialId":    {Kind: "DevopsCredential"},
+	"DELETE /pixiu/devops/credentials/:credentialId": {Kind: "DevopsCredential"},
+	"POST /pixiu/devops/credentials/sync":            {Operation: auditlog.OperationUpdate, Kind: "DevopsCredential"},
 }
 
 // k8sAuditReviewPath 匹配 K8s 鉴权自检接口（SelfSubjectAccessReview 等），此类请求不记审计。
