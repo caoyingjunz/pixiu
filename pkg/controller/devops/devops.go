@@ -68,9 +68,9 @@ type Interface interface {
 	// ListCredentials 列出全部 CI/CD 凭据（所有登录用户可读，不返回密码）。
 	ListCredentials(ctx context.Context) (*types.ListDevopsCredentialsResult, error)
 	// CreateCredential 新增 CI/CD 凭据（root/admin）。
-	CreateCredential(ctx context.Context, req *types.CreateDevopsCredentialRequest) (*types.DevopsCredential, error)
+	CreateCredential(ctx context.Context, req *types.CreateDevopsCredentialRequest) error
 	// UpdateCredential 更新 CI/CD 凭据（root/admin）。
-	UpdateCredential(ctx context.Context, id int64, req *types.UpdateDevopsCredentialRequest) (*types.DevopsCredential, error)
+	UpdateCredential(ctx context.Context, id int64, req *types.UpdateDevopsCredentialRequest) error
 	// DeleteCredential 按 id 删除 CI/CD 凭据（root/admin）。
 	DeleteCredential(ctx context.Context, id int64) error
 	// SyncCredentials 将凭据同步到目标集群命名空间 Secret（所有登录用户可调）。

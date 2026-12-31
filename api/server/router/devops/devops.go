@@ -251,12 +251,10 @@ func (dr *devopsRouter) createCredential(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	credential, err := dr.c.Devops().CreateCredential(c, &req)
-	if err != nil {
+	if err := dr.c.Devops().CreateCredential(c, &req); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	r.Result = credential
 	httputils.SetSuccess(c, r)
 }
 
@@ -272,12 +270,10 @@ func (dr *devopsRouter) updateCredential(c *gin.Context) {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	credential, err := dr.c.Devops().UpdateCredential(c, meta.CredentialId, &req)
-	if err != nil {
+	if err = dr.c.Devops().UpdateCredential(c, meta.CredentialId, &req); err != nil {
 		httputils.SetFailed(c, r, err)
 		return
 	}
-	r.Result = credential
 	httputils.SetSuccess(c, r)
 }
 

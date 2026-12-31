@@ -111,38 +111,38 @@ func (c *controller) ListCredentials(ctx context.Context) (*types.ListDevopsCred
 	return &types.ListDevopsCredentialsResult{Items: items}, nil
 }
 
-func (c *controller) CreateCredential(ctx context.Context, req *types.CreateDevopsCredentialRequest) (*types.DevopsCredential, error) {
+func (c *controller) CreateCredential(ctx context.Context, req *types.CreateDevopsCredentialRequest) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
-		return nil, err
+		return err
 	}
 	if req == nil {
-		return nil, apierrors.NewError(fmt.Errorf("empty devops credential request"), http.StatusBadRequest)
+		return apierrors.NewError(fmt.Errorf("empty devops credential request"), http.StatusBadRequest)
 	}
 	name := strings.TrimSpace(req.Name)
 	if err := validateCredentialName(name); err != nil {
-		return nil, err
+		return err
 	}
 	typ := strings.TrimSpace(req.Type)
 	if err := validateCredentialType(typ); err != nil {
-		return nil, err
+		return err
 	}
 	username := strings.TrimSpace(req.Username)
 	if username == "" {
-		return nil, apierrors.NewError(fmt.Errorf("凭据用户名不能为空"), http.StatusBadRequest)
+		return apierrors.NewError(fmt.Errorf("凭据用户名不能为空"), http.StatusBadRequest)
 	}
 	if strings.TrimSpace(req.Password) == "" {
-		return nil, apierrors.NewError(fmt.Errorf("凭据密码不能为空"), http.StatusBadRequest)
+		return apierrors.NewError(fmt.Errorf("凭据密码不能为空"), http.StatusBadRequest)
 	}
 	dup, err := c.factory.Devops().Credential().List(ctx, db.WithName(name))
 	if err != nil {
-		return nil, apierrors.ErrServerInternal
+		return apierrors.ErrServerInternal
 	}
 	if len(dup) > 0 {
-		return nil, apierrors.NewError(fmt.Errorf("凭据名称 %s 已存在", name), http.StatusConflict)
+		return apierrors.NewError(fmt.Errorf("凭据名称 %s 已存在", name), http.StatusConflict)
 	}
 	encrypted, err := c.cipher.Encrypt(req.Password)
 	if err != nil {
-		return nil, apierrors.ErrServerInternal
+		return apierrors.ErrServerInternal
 	}
 	object := &model.DevopsCredential{
 		Name:     name,
@@ -150,34 +150,33 @@ func (c *controller) CreateCredential(ctx context.Context, req *types.CreateDevo
 		Username: username,
 		Password: encrypted,
 	}
-	saved, err := c.factory.Devops().Credential().Create(ctx, object)
-	if err != nil {
-		return nil, apierrors.ErrServerInternal
+	if _, err := c.factory.Devops().Credential().Create(ctx, object); err != nil {
+		return apierrors.ErrServerInternal
 	}
-	return modelToCredentialType(saved), nil
+	return nil
 }
 
-func (c *controller) UpdateCredential(ctx context.Context, id int64, req *types.UpdateDevopsCredentialRequest) (*types.DevopsCredential, error) {
+func (c *controller) UpdateCredential(ctx context.Context, id int64, req *types.UpdateDevopsCredentialRequest) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
-		return nil, err
+		return err
 	}
 	if req == nil {
-		return nil, apierrors.NewError(fmt.Errorf("empty devops credential request"), http.StatusBadRequest)
+		return apierrors.NewError(fmt.Errorf("empty devops credential request"), http.StatusBadRequest)
 	}
 	typ := strings.TrimSpace(req.Type)
 	if err := validateCredentialType(typ); err != nil {
-		return nil, err
+		return err
 	}
 	username := strings.TrimSpace(req.Username)
 	if username == "" {
-		return nil, apierrors.NewError(fmt.Errorf("凭据用户名不能为空"), http.StatusBadRequest)
+		return apierrors.NewError(fmt.Errorf("凭据用户名不能为空"), http.StatusBadRequest)
 	}
 	existing, err := c.factory.Devops().Credential().Get(ctx, id)
 	if err != nil {
-		return nil, apierrors.ErrServerInternal
+		return apierrors.ErrServerInternal
 	}
 	if existing == nil {
-		return nil, apierrors.NewError(fmt.Errorf("凭据不存在"), http.StatusNotFound)
+		return apierrors.NewError(fmt.Errorf("凭据不存在"), http.StatusNotFound)
 	}
 	updates := map[string]interface{}{
 		"type":     typ,
@@ -186,24 +185,17 @@ func (c *controller) UpdateCredential(ctx context.Context, id int64, req *types.
 	if strings.TrimSpace(req.Password) != "" {
 		encrypted, err := c.cipher.Encrypt(req.Password)
 		if err != nil {
-			return nil, apierrors.ErrServerInternal
+			return apierrors.ErrServerInternal
 		}
 		updates["password"] = encrypted
 	}
 	if err := c.factory.Devops().Credential().Update(ctx, id, existing.ResourceVersion, updates); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
-			return nil, apierrors.NewError(fmt.Errorf("凭据已被修改，请刷新后重试"), http.StatusConflict)
+			return apierrors.NewError(fmt.Errorf("凭据已被修改，请刷新后重试"), http.StatusConflict)
 		}
-		return nil, apierrors.ErrServerInternal
+		return apierrors.ErrServerInternal
 	}
-	updated, err := c.factory.Devops().Credential().Get(ctx, id)
-	if err != nil {
-		return nil, apierrors.ErrServerInternal
-	}
-	if updated == nil {
-		return nil, apierrors.NewError(fmt.Errorf("凭据不存在"), http.StatusNotFound)
-	}
-	return modelToCredentialType(updated), nil
+	return nil
 }
 
 func (c *controller) DeleteCredential(ctx context.Context, id int64) error {
