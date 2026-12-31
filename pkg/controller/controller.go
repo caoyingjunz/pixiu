@@ -133,7 +133,7 @@ func (p *pixiu) Appstore() apps.Interface {
 func (p *pixiu) Upgrade() upgrade.Interface {
 	return upgrade.New(p.factory.Upgrade())
 }
-func (p *pixiu) Devops() devops.Interface { return devops.New(p.factory) }
+func (p *pixiu) Devops() devops.Interface { return devops.New(p.cc, p.factory) }
 func (p *pixiu) Extension() extensioncontroller.Interface {
 	return p.extension
 }

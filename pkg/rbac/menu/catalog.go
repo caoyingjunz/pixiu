@@ -69,6 +69,7 @@ func Catalog() []Definition {
 		{Code: "devops.cicd", ParentCode: "devops", Title: "流水线", Path: "/devops/cicd", Kind: KindMenu, AdminOnly: true},
 		{Code: "devops.runs", ParentCode: "devops", Title: "运行记录", Path: "/devops/runs", Kind: KindMenu, AdminOnly: true},
 		{Code: "devops.groups", ParentCode: "devops", Title: "分组管理", Path: "/devops/groups", Kind: KindMenu, AdminOnly: true},
+		{Code: "devops.credentials", ParentCode: "devops", Title: "凭据管理", Path: "/devops/credentials", Kind: KindMenu, AdminOnly: true},
 
 		{Code: "aiops", Title: "AI 运维", Path: "/aiops", Kind: KindDirectory},
 		{Code: "aiops.account", ParentCode: "aiops", Title: "模型配置", Path: "/aiops/account", Kind: KindMenu, RequiredAPIs: []string{"GET:/pixiu/aiops/accounts"}},

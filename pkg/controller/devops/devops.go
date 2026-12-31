@@ -30,12 +30,14 @@ import (
 	"k8s.io/client-go/discovery"
 
 	apierrors "github.com/caoyingjunz/pixiu/api/server/errors"
+	"github.com/caoyingjunz/pixiu/cmd/app/config"
 	"github.com/caoyingjunz/pixiu/pkg/client"
 	clusterctrl "github.com/caoyingjunz/pixiu/pkg/controller/cluster"
 	controllerutil "github.com/caoyingjunz/pixiu/pkg/controller/util"
 	"github.com/caoyingjunz/pixiu/pkg/db"
 	"github.com/caoyingjunz/pixiu/pkg/db/model"
 	"github.com/caoyingjunz/pixiu/pkg/types"
+	"github.com/caoyingjunz/pixiu/pkg/util/encryptutil"
 	utilerrors "github.com/caoyingjunz/pixiu/pkg/util/errors"
 )
 
@@ -63,19 +65,36 @@ type Interface interface {
 	// DeleteGroup 按 id 删除分组（root/admin）。
 	DeleteGroup(ctx context.Context, id int64) error
 
+	// ListCredentials 列出全部 CI/CD 凭据（所有登录用户可读，不返回密码）。
+	ListCredentials(ctx context.Context) (*types.ListDevopsCredentialsResult, error)
+	// CreateCredential 新增 CI/CD 凭据（root/admin）。
+	CreateCredential(ctx context.Context, req *types.CreateDevopsCredentialRequest) error
+	// UpdateCredential 更新 CI/CD 凭据（root/admin）。
+	UpdateCredential(ctx context.Context, id int64, req *types.UpdateDevopsCredentialRequest) error
+	// DeleteCredential 按 id 删除 CI/CD 凭据（root/admin）。
+	DeleteCredential(ctx context.Context, id int64) error
+	// SyncCredentials 将凭据同步到目标集群命名空间 Secret（所有登录用户可调）。
+	SyncCredentials(ctx context.Context, req *types.SyncDevopsCredentialRequest) (*types.SyncDevopsCredentialsResult, error)
+
 	// ListGitRefs 读取集群内 Pipeline CR 的代码仓库配置，通过 git 协议 ls-remote
 	// 返回远端分支与 Tag 列表（仓库地址与凭据均来自集群内资源，不信任前端入参）。
 	ListGitRefs(ctx context.Context, cluster, namespace, name string) (*types.DevopsGitRefsResult, error)
 }
 
 type controller struct {
+	cc      config.Config
 	factory db.ShareDaoFactory
+	cipher  *encryptutil.Cipher
 }
 
 var _ Interface = &controller{}
 
-func New(f db.ShareDaoFactory) Interface {
-	return &controller{factory: f}
+func New(cfg config.Config, f db.ShareDaoFactory) Interface {
+	return &controller{
+		cc:      cfg,
+		factory: f,
+		cipher:  encryptutil.NewCipher(encryptutil.SaltDevopsCredential, cfg),
+	}
 }
 
 // decodeRunNodes 解析落库的 run_nodes JSON 数组；空串或非法内容返回空切片。

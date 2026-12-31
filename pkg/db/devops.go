@@ -29,6 +29,7 @@ import (
 // DevopsInterface DevOps 持久化 DAO。
 type DevopsInterface interface {
 	Group() DevopsGroupInterface
+	Credential() DevopsCredentialInterface
 
 	Create(ctx context.Context, object *model.DevopsCluster) (*model.DevopsCluster, error)
 	Update(ctx context.Context, id int64, resourceVersion int64, updates map[string]interface{}) error
@@ -57,6 +58,8 @@ func newDevops(db *gorm.DB) DevopsInterface {
 }
 
 func (d *devops) Group() DevopsGroupInterface { return newDevopsGroup(d.db) }
+
+func (d *devops) Credential() DevopsCredentialInterface { return newDevopsCredential(d.db) }
 
 var _ DevopsInterface = &devops{}
 
