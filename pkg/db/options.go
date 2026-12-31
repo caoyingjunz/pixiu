@@ -732,3 +732,13 @@ func WithUpgradeTargetReady() Options {
 		return tx.Where("image <> '' AND version_tag <> ''")
 	}
 }
+
+// WithDevopsCluster 按集群名过滤执行集群。
+func WithDevopsCluster(cluster string) Options {
+	return func(tx *gorm.DB) *gorm.DB {
+		if cluster == "" {
+			return tx
+		}
+		return tx.Where("cluster = ?", cluster)
+	}
+}

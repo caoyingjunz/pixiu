@@ -144,7 +144,7 @@ func modelToType(object *model.DevopsCluster) *types.DevopsCluster {
 }
 
 func (c *controller) ListClusters(ctx context.Context) (*types.ListDevopsClustersResult, error) {
-	objects, err := c.factory.Devops().List(ctx, db.WithOrderByASC())
+	objects, err := c.factory.Devops().Cluster().List(ctx, db.WithOrderByASC())
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -177,7 +177,7 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 	if err := c.validateCluster(ctx, cluster); err != nil {
 		return nil, err
 	}
-	existing, err := c.factory.Devops().List(ctx, db.WithDevopsCluster(cluster))
+	existing, err := c.factory.Devops().Cluster().List(ctx, db.WithDevopsCluster(cluster))
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -188,7 +188,7 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 		if utf8.RuneCountInString(name) > 128 {
 			return nil, apierrors.NewError(fmt.Errorf("devops cluster name is too long (max 128)"), http.StatusBadRequest)
 		}
-		dup, err := c.factory.Devops().List(ctx, db.WithName(name))
+		dup, err := c.factory.Devops().Cluster().List(ctx, db.WithName(name))
 		if err != nil {
 			return nil, apierrors.ErrServerInternal
 		}
@@ -225,7 +225,7 @@ func (c *controller) CreateCluster(ctx context.Context, req *types.CreateDevopsC
 		RunNodes:     string(rawRunNodes),
 		RunNamespace: runNamespace,
 	}
-	saved, err := c.factory.Devops().Create(ctx, object)
+	saved, err := c.factory.Devops().Cluster().Create(ctx, object)
 	if err != nil {
 		return nil, apierrors.ErrServerInternal
 	}
@@ -236,7 +236,7 @@ func (c *controller) DeleteCluster(ctx context.Context, id int64) error {
 	if err := controllerutil.CheckAdmin(ctx); err != nil {
 		return err
 	}
-	if err := c.factory.Devops().Delete(ctx, id); err != nil {
+	if err := c.factory.Devops().Cluster().Delete(ctx, id); err != nil {
 		if utilerrors.IsRecordNotFound(err) {
 			return apierrors.NewError(fmt.Errorf("devops cluster not found"), http.StatusNotFound)
 		}
