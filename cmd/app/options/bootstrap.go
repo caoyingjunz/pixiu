@@ -157,6 +157,14 @@ var defaultAiopsProviderCatalog = []pixiuModel.AiopsProvider{
 		MaxTokens:   4096,
 		Builtin:     true,
 	},
+	{
+		Name:        "Atlas Cloud",
+		BaseURL:     "https://api.atlascloud.ai/v1",
+		Protocol:    "openai_chat",
+		Description: "Atlas Cloud OpenAI-compatible API",
+		MaxTokens:   4096,
+		Builtin:     true,
+	},
 }
 
 var defaultRunners = []struct {
